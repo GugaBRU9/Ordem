@@ -43,9 +43,10 @@ TABELAS = [
         exige_circulo    INTEGER CHECK (exige_circulo BETWEEN 2 AND 4),
         exige_afinidade  INTEGER NOT NULL DEFAULT 0 CHECK (exige_afinidade {SIM_OU_NAO}),
         execucao         TEXT NOT NULL CHECK (execucao IN
-                             ('livre', 'reação', 'movimento', 'padrão', 'completa', '1 minuto', '10 minutos', '1 dia')),
+                             ('livre', 'reação', 'movimento', 'padrão', 'completa', '1 minuto', '10 minutos', '1 dia',
+                              'especial')),
         alcance          TEXT NOT NULL CHECK (alcance IN
-                             ('pessoal', 'toque', '1,5m', 'curto', 'médio', 'longo', 'extremo', 'ilimitado')),
+                             ('pessoal', 'toque', '1,5m', 'curto', 'médio', 'longo', 'extremo', 'ilimitado', 'especial')),
         onde             TEXT NOT NULL CHECK (onde IN ('alvo', 'área', 'efeito')),
         em_que           TEXT NOT NULL,
         duracao          TEXT NOT NULL CHECK (duracao IN

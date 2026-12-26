@@ -97,7 +97,7 @@ def _dar_automaticos(conexao, personagem_id: int) -> None:
         WHERE pp.personagem_id = ?""", personagem_id)
     for poder in tidos:
         # Os poderes de trilha de outra classe ficam: são de quem já foi Sobrevivente.
-        da_trilha = poder["como_recebeu"] == "trilha" and poder["classe_id"] == personagem["classe_id"]
+        da_trilha = poder["como_recebeu"] == "trilha" and poder["classe_id"] in (None, personagem["classe_id"])
         if poder["poder_id"] not in ids and (da_trilha or (poder["como_recebeu"] == "exposição" and poder["tipo"] == "alteração")):
             conexao.execute("DELETE FROM personagem_poderes WHERE id = ?", (poder["id"],))
     ja = {(p["poder_id"], p["como_recebeu"], p["no_nex"], p["no_estagio"]) for p in tidos}
@@ -261,6 +261,9 @@ def dar_poder(conexao: sqlite3.Connection, personagem_id: int, poder_id: int, *,
             raise ValueError(f"este personagem não tem o poder de linha {vem_de}")
         linha |= fonte[0] | {"como_recebeu": "outro poder", "vem_de_id": vem_de}
     else:
+        # Vantagens, poderes de divisão e parecidos não ocupam vaga da classe.
+        if conexao.execute("SELECT tipo FROM poderes WHERE id = ?", (poder_id,)).fetchone() == ("extra",):
+            como = "mestre"
         # Com a regra de nível, Transcender deixa de ser poder de classe e vem da exposição.
         if como == "escolha" and poder_id == TRANSCENDER and personagem["nivel"] is not None:
             como = "exposição"

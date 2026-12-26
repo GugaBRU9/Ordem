@@ -60,6 +60,8 @@ Banco: `dados/ordem.db`, SQLite. Esta página descreve cada tabela: colunas, val
 | [personagem_rituais](#personagem_rituais) | 0 | os rituais que ele escolheu ou ganhou |
 | [personagem_rituais_ativos](#personagem_rituais_ativos) | 0 | os rituais agindo sobre ele agora |
 
+**Homebrew** (começa vazia): [homebrew_formularios](#homebrew_formularios) guarda o que foi preenchido na tela, para editar depois. O conteúdo em si fica nas tabelas do catálogo, com ID a partir de 10000.
+
 Ligações do catálogo:
 
 ```mermaid
@@ -267,7 +269,7 @@ O que vem do NEX, seja qual for a classe.
 | id | INTEGER | não | – | número único | identifica a trilha |
 | nome | TEXT | não | – | texto único | nome da trilha |
 | descricao | TEXT | não | – | texto | resumo da trilha |
-| classe_id | INTEGER | não | – | ID de `classes` | a classe que pode escolher a trilha |
+| classe_id | INTEGER | sim | – | ID de `classes` | a classe que pode escolher a trilha; vazia, qualquer uma que avance por NEX (só homebrew) |
 | pericia_exigida_id | INTEGER | sim | – | ID de `pericias` | a perícia em que é preciso ser treinado para escolher |
 | profissao_exigida | TEXT | sim | – | texto, só na perícia Profissão | qual profissão |
 | sofre_alteracoes | INTEGER | não | 0 | 0, 1 | sofre as alterações por NEX mesmo sem a regra de nível |
@@ -288,7 +290,7 @@ Todos os poderes: gerais, de origem, de classe, habilidades de classe, paranorma
 | id | INTEGER | não | – | número único | identifica o poder |
 | nome | TEXT | não | – | texto | nome do poder |
 | descricao | TEXT | não | – | texto | resumo de todas as regras do poder |
-| tipo | TEXT | não | – | geral, origem, classe, habilidade, paranormal, trilha, alteração | de onde o poder vem |
+| tipo | TEXT | não | – | geral, origem, classe, habilidade, paranormal, trilha, alteração, extra | de onde o poder vem |
 | trilha_id | INTEGER | sim | – | ID de `trilhas` | a trilha que dá o poder |
 | elemento | TEXT | sim | – | Conhecimento, Energia, Morte, Sangue | o elemento de um poder paranormal ou alteração; vazio se varia ou não tem |
 | ganho_no_nex | INTEGER | sim | – | um NEX de `niveis` | NEX em que a trilha dá o poder |
@@ -767,8 +769,8 @@ Cada forma do ritual, completa: a discente e a verdadeira repetem o que não mud
 | descricao | TEXT | não | – | texto | o que a forma faz |
 | exige_circulo | INTEGER | sim | – | 2 a 4 | círculo que o personagem precisa conjurar |
 | exige_afinidade | INTEGER | não | 0 | 0, 1 | exige afinidade com o elemento do ritual |
-| execucao | TEXT | não | – | livre, reação, movimento, padrão, completa, 1 minuto, 10 minutos, 1 dia | a ação gasta |
-| alcance | TEXT | não | – | pessoal, toque, 1,5m, curto, médio, longo, extremo, ilimitado | até onde vai |
+| execucao | TEXT | não | – | livre, reação, movimento, padrão, completa, 1 minuto, 10 minutos, 1 dia, especial | a ação gasta; em especial, a descrição diz |
+| alcance | TEXT | não | – | pessoal, toque, 1,5m, curto, médio, longo, extremo, ilimitado, especial | até onde vai; em especial, a descrição diz |
 | onde | TEXT | não | – | alvo, área, efeito | que tipo de coisa ele atinge |
 | em_que | TEXT | não | – | texto | o alvo, a área ou o efeito: "1 ser", "esfera com 6m de raio" |
 | duracao | TEXT | não | – | instantânea, cena, sustentada, rodadas, 1 hora, 1 dia, permanente, especial | quanto dura; "especial" está explicado na descrição |
@@ -1062,3 +1064,15 @@ Os rituais que estão agindo sobre o personagem agora, conjurados por ele ou por
 - **Valor atual acima do máximo:** o máximo não está guardado, então o banco não tem com o que comparar. As funções de [personagens.py](../personagens.py) cuidam disso, e a conferência avisa.
 - **Elemento do ritual:** o banco não confere que só Amaldiçoar Arma tem elemento na ficha, nem que a opção de um ritual ativo existe. As funções de `personagens.py` conferem.
 - **Classe e estágio:** o banco não confere que só o Sobrevivente tem estágio, nem que o poder de trilha é da trilha dele. As funções de `personagens.py` conferem.
+
+## homebrew_formularios
+
+O que foi preenchido em cada formulário da tela de homebrew ([tela.py](../tela.py)).
+
+| Coluna | Tipo | Vazio | Regra |
+|---|---|---|---|
+| tipo | TEXT | não | `poder`, `origem`, `trilha`, `item`, `modificacao`, `ritual`, `condicao` ou `pericia` |
+| registro_id | INTEGER | não | o ID na tabela do tipo, a partir de 10000 |
+| respostas | TEXT | não | as respostas, em JSON |
+
+A chave é `tipo` com `registro_id`. Serve só para abrir de novo ao editar: a ficha nunca lê esta tabela.

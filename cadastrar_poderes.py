@@ -35,7 +35,7 @@ TABELAS = [
         descricao                   TEXT NOT NULL,
         tipo                        TEXT NOT NULL CHECK (tipo IN
                                         ('geral', 'origem', 'classe', 'habilidade', 'paranormal', 'trilha',
-                                         'alteração')),
+                                         'alteração', 'extra')),
         trilha_id                   INTEGER REFERENCES trilhas (id),
         elemento                    TEXT CHECK (elemento IN {ELEMENTOS}),
         ganho_no_nex                INTEGER REFERENCES niveis (nex),

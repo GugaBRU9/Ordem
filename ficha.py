@@ -52,7 +52,7 @@ def ler_personagem(conexao: sqlite3.Connection, personagem_id: int) -> dict:
     origem: o nível, se a regra de nível está ligada, ou o do NEX.
     """
     achados = linhas(conexao, """
-        SELECT p.*, o.nome AS origem, c.nome AS classe, t.nome AS trilha, t.sofre_alteracoes,
+        SELECT p.*, o.nome AS origem, c.nome AS classe, t.nome AS trilha, t.classe_id AS classe_da_trilha, t.sofre_alteracoes,
                c.progride_por, c.pv_inicial, c.pv_ao_subir, c.pe_inicial, c.pe_ao_subir, c.san_inicial,
                c.san_ao_subir, c.pd_inicial, c.pd_ao_subir, c.soma_atributo_ao_subir,
                n.nivel AS degrau_nex, coalesce(p.nivel, n.nivel) AS degrau,
@@ -397,11 +397,8 @@ def _calcular(conexao: sqlite3.Connection, personagem_id: int, condicoes=()) -> 
     nome_da_pericia = dict(conexao.execute("SELECT id, nome FROM pericias"))
 
     def lembrar(efeito, quando):
-        valor = " + ".join(str(v) for v in (efeito["valor_fixo"] and f"{efeito['valor_fixo'] * efeito['vezes']:+d}",
-                                             efeito["mais_atributo"], efeito["mais_dados"], efeito["atributo_no_lugar"],
-                                             nome_da_pericia.get(efeito["pericia_no_lugar_id"])) if v)
         lembretes.append({"poder": efeito["motivo"], "alvo": efeito["alvo"], "operacao": efeito["operacao"],
-                          "valor": valor, "quando": quando})
+                          "valor": _valor_em_texto(efeito, nome_da_pericia), "quando": quando})
 
     def sem_o_momento(efeito):
         """Deixa só a condição que depende da arma ou do item. Nada, se depende do momento e não é agora."""
@@ -815,15 +812,33 @@ def precos(itens: list[dict]) -> dict[str, int]:
     return dict(contagem)
 
 
+def _valor_em_texto(efeito: dict, nome_da_pericia: dict) -> str:
+    return " + ".join(str(v) for v in (
+        efeito["valor_fixo"] and f"{efeito['valor_fixo'] * efeito['vezes']:+d}", efeito["mais_atributo"], efeito["mais_dados"],
+        efeito["atributo_no_lugar"], nome_da_pericia.get(efeito["pericia_no_lugar_id"])) if v)
+
+
+def _texto_do_efeito(efeito: dict) -> str:
+    """'Percepção +5', 'Luta +1d20' ou 'Defesa: definir 20'."""
+    valor = _valor_em_texto(efeito, {efeito["pericia_no_lugar_id"]: efeito["pericia_no_lugar"]})
+    alvo = efeito["alvo"].removeprefix("Perícia: ").removeprefix("Atributo: ")
+    operacao = {"usar_pericia": "usar", "usar_atributo": "usar", "grau_minimo": "grau mínimo", "subir_grau": "subir um grau"}.get(
+        efeito["operacao"], efeito["operacao"])
+    texto = {"somar": f"{alvo} {valor}", "dados_no_teste": f"{alvo} {valor}d20"}.get(
+        efeito["operacao"], f"{alvo}: {operacao} {valor.removeprefix('+')}".strip())
+    return texto + (f" ({efeito['situacao']})" if efeito["situacao"] else "")
+
+
 def _texto_do_uso(uso: dict) -> str:
-    """'Ataque Extra: 2 PE, uma vez por rodada'."""
+    """'Ataque Extra: 2 PE, uma vez por rodada'. No fim, o que ele muda na ficha."""
     partes = ["custo variável" if uso["custo_pe"] is None else f"{uso['custo_pe']} PE" if uso["custo_pe"] else "sem custo em PE"]
     partes += [f"+{uso['custo_pe_adicional']} PE por {uso['custo_adicional_por']}"] * bool(uso["custo_pe_adicional"])
     partes += [f"{uso['custo_pe_para_manter']} PE por turno para manter"] * bool(uso["custo_pe_para_manter"])
     partes += [f"{uso['custo_pv']} PV"] * bool(uso["custo_pv"]) + [f"{uso['custo_san']} de Sanidade"] * bool(uso["custo_san"])
     partes += [f"ação: {uso['acao']}"] * bool(uso["acao"]) + [f"dura: {uso['duracao']}"] * bool(uso["duracao"])
     partes += [f"uma vez por {uso['uma_vez_por']}"] * bool(uso["uma_vez_por"])
-    return f"{uso['nome'] if uso['nome'] != uso['poder'] else 'ativar'}: {', '.join(partes)}"
+    dado = f". Dá: {', '.join(dict.fromkeys(map(_texto_do_efeito, uso['efeitos'])))}" if uso["efeitos"] else ""
+    return f"{uso['nome'] if uso['nome'] != uso['poder'] else 'ativar'}: {', '.join(partes)}{dado}"
 
 
 def mostrar(ficha: dict) -> str:

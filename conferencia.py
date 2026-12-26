@@ -58,6 +58,8 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
 
     # Trilha e afinidade
     por_estagio = p["progride_por"] == "estágio"
+    if p["trilha_id"] and p["classe_da_trilha"] is None and p["progride_por"] != "NEX":
+        avisos.append(f"{p['trilha']} avança por NEX, e {p['classe']} não")
     if not p["trilha_id"] and (estagio >= 2 if por_estagio else nex >= 10):
         avisos.append("falta escolher a trilha")
     if p["trilha_id"] and (estagio < 2 if por_estagio else nex < 10):

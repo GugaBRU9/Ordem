@@ -30,7 +30,7 @@ TABELAS = [
         jogador                TEXT,
         origem_id              INTEGER NOT NULL REFERENCES origens (id),
         classe_id              INTEGER NOT NULL REFERENCES classes (id),
-        trilha_id              INTEGER,
+        trilha_id              INTEGER REFERENCES trilhas (id),
         nex                    INTEGER NOT NULL REFERENCES niveis (nex),
         nivel                  INTEGER REFERENCES niveis (nivel),
         estagio                INTEGER CHECK (estagio BETWEEN 1 AND 5),
@@ -48,13 +48,18 @@ TABELAS = [
         pe_atuais              INTEGER CHECK (pe_atuais >= 0),
         san_atual              INTEGER CHECK (san_atual >= 0),
         pd_atuais              INTEGER CHECK (pd_atuais >= 0),
-        FOREIGN KEY (trilha_id, classe_id) REFERENCES trilhas (id, classe_id),
         CHECK (afinidade = 0 OR elemento_de_afinidade IS NOT NULL),
         CHECK ((sem_sanidade = 0) = (pe_atuais IS NOT NULL)),
         CHECK ((sem_sanidade = 0) = (san_atual IS NOT NULL)),
         CHECK ((sem_sanidade = 1) = (pd_atuais IS NOT NULL))
     ) STRICT
     """,
+    # A trilha precisa ser da classe do personagem, ou não ser de classe nenhuma.
+    *(f"""
+    CREATE TRIGGER IF NOT EXISTS trilha_da_classe_ao_{nome} BEFORE {momento} ON personagens
+    WHEN (SELECT classe_id FROM trilhas WHERE id = NEW.trilha_id) <> NEW.classe_id
+    BEGIN SELECT RAISE(ABORT, 'a trilha é de outra classe'); END
+    """ for nome, momento in (("criar", "INSERT"), ("mudar", "UPDATE OF trilha_id, classe_id"))),
     # 22 é a perícia Profissão, a única que se divide em profissões.
     f"""
     CREATE TABLE IF NOT EXISTS personagem_pericias (
@@ -217,6 +222,16 @@ TABELAS = [
        ON personagem_rituais_ativos (personagem_id, ritual_id, coalesce(opcao, ''), coalesce(personagem_item_id, 0))""",
     """CREATE INDEX IF NOT EXISTS rituais_no_item ON personagem_rituais_ativos (personagem_item_id)
        WHERE personagem_item_id IS NOT NULL""",
+    # O que foi preenchido na tela de homebrew, para abrir de novo ao editar. registro_id é o id na tabela do tipo.
+    """
+    CREATE TABLE IF NOT EXISTS homebrew_formularios (
+        tipo         TEXT NOT NULL CHECK (tipo IN
+                         ('poder', 'origem', 'trilha', 'item', 'modificacao', 'ritual', 'condicao', 'pericia')),
+        registro_id  INTEGER NOT NULL CHECK (registro_id >= 10000),
+        respostas    TEXT NOT NULL CHECK (json_valid(respostas)),
+        PRIMARY KEY (tipo, registro_id)
+    ) STRICT, WITHOUT ROWID
+    """,
 ]
 
 

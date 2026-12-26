@@ -56,13 +56,14 @@ TABELAS = [
         PRIMARY KEY (classe_id, pericia_id)
     ) STRICT, WITHOUT ROWID
     """,
+    # Sem classe, a trilha serve para qualquer uma que avance por NEX. Só a mesa cria trilhas assim.
     # 22 é a perícia Profissão, a única que se divide em profissões.
     """
     CREATE TABLE IF NOT EXISTS trilhas (
         id                  INTEGER PRIMARY KEY,
         nome                TEXT NOT NULL UNIQUE,
         descricao           TEXT NOT NULL,
-        classe_id           INTEGER NOT NULL REFERENCES classes (id),
+        classe_id           INTEGER REFERENCES classes (id),
         pericia_exigida_id  INTEGER REFERENCES pericias (id),
         profissao_exigida   TEXT CHECK (profissao_exigida IS NULL OR pericia_exigida_id IS 22),
         sofre_alteracoes    INTEGER NOT NULL DEFAULT 0 CHECK (sofre_alteracoes IN (0, 1)),
@@ -70,8 +71,6 @@ TABELAS = [
     ) STRICT
     """,
     "CREATE INDEX IF NOT EXISTS trilhas_por_classe ON trilhas (classe_id)",
-    # Deixa a ficha exigir que a trilha seja da classe do personagem.
-    "CREATE UNIQUE INDEX IF NOT EXISTS trilha_da_classe ON trilhas (id, classe_id)",
 ]
 
 
