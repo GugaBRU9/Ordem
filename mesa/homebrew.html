@@ -5,45 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Homebrew da mesa</title>
 <link rel="icon" href="data:,">
-<style>
-:root {
-  color-scheme: light dark;
-  --fundo: light-dark(#f5f5f3, #17181b); --painel: light-dark(#fff, #1f2125); --linha: light-dark(#d9d9d4, #363940);
-  --texto: light-dark(#1d1e20, #e9e9e6); --fraco: light-dark(#62656b, #a0a4ab); --marca: light-dark(#8c1c2b, #e2707e);
-  --cheio: light-dark(#8c1c2b, #a32a3b); --erro: light-dark(#b00020, #ff8a8a); --bom: light-dark(#17693a, #74cf98);
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--fundo); color: var(--texto); font: 15px/1.45 system-ui, sans-serif; }
-.tudo { display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 100vh; }
-aside { border-right: 1px solid var(--linha); padding: 20px 16px; background: var(--painel); }
-main { padding: 24px 32px 80px; max-width: 900px; }
-h1 { font-size: 18px; margin: 0 0 16px; } h2 { font-size: 22px; margin: 0 0 4px; } h3 { font-size: 15px; margin: 20px 0 6px; }
-p { margin: 0 0 12px; } .fraco, small { color: var(--fraco); } small { font-size: 13px; }
-button { font: inherit; padding: 7px 12px; border: 1px solid var(--linha); border-radius: 6px; background: var(--painel); color: var(--texto); cursor: pointer; }
-button:hover { border-color: var(--marca); } button.principal { background: var(--cheio); border-color: var(--cheio); color: #fff; }
-button.leve { border: 0; padding: 4px 6px; color: var(--marca); background: none; } button.leve:hover { text-decoration: underline; }
-button:disabled { opacity: .5; cursor: default; }
-:focus-visible { outline: 2px solid var(--marca); outline-offset: 2px; }
-.tipos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 24px; } .tipos button { text-align: left; padding: 6px 10px; }
-.tipos button:nth-child(5) { grid-column: 1 / -1; }
-.criados button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; }
-.criados button:hover { background: var(--fundo); } .criados h3 { color: var(--fraco); font-weight: 600; font-size: 13px; }
-label, .rotulo { display: block; font-weight: 600; font-size: 14px; margin-bottom: 4px; } .falta::after { content: " *"; color: var(--marca); }
-input[type=text], select, textarea { font: inherit; width: 100%; padding: 7px 9px; border: 1px solid var(--linha); border-radius: 6px; background: var(--painel); color: var(--texto); }
-textarea { min-height: 96px; resize: vertical; } textarea.colar { min-height: 240px; }
-.grupo { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; align-items: start; }
-.inteiro { grid-column: 1 / -1; } .marcar label { display: flex; gap: 8px; align-items: center; font-weight: 400; margin: 0; } .marcar { align-self: center; }
-.varios { display: flex; flex-wrap: wrap; gap: 4px 14px; } .varios label { display: flex; gap: 6px; align-items: center; font-weight: 400; margin: 0; }
-.linha { border: 1px solid var(--linha); border-radius: 8px; padding: 14px; margin-bottom: 10px; background: var(--painel); } .linha > .pe { text-align: right; margin-top: 4px; }
-.acoes { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; align-items: center; }
-.aviso { white-space: pre-line; margin: 14px 0; padding: 10px 12px; border-left: 3px solid var(--linha); background: var(--painel); } .aviso.erro { border-color: var(--erro); color: var(--erro); } .aviso.bom { border-color: var(--bom); }
-pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, Consolas, monospace; margin: 6px 0 0; }
-.rascunho summary { cursor: pointer; } .rascunho summary b { margin-right: 8px; } .rascunho summary span { color: var(--fraco); } .rascunho[open] summary { margin-bottom: 14px; }
-[hidden] { display: none !important; }
-@media (max-width: 760px) { .tudo { grid-template-columns: minmax(0, 1fr); } aside { border-right: 0; border-bottom: 1px solid var(--linha); } main { padding: 20px 16px 60px; } }
-</style>
+<link rel="stylesheet" href="/estilo.css">
 </head>
 <body>
+<header class="topo"><b>Ordem</b><nav><a href="/">Personagens</a><a href="/homebrew" aria-current="page">Homebrew</a></nav></header>
 <div class="tudo">
   <aside>
     <h1>Homebrew da mesa</h1>
@@ -54,91 +19,10 @@ pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, Consolas, monospace; m
   </aside>
   <main id="principal"></main>
 </div>
+<script src="/comum.js"></script>
 <script>
 "use strict";
-let nomes, campos, listas, criados;
-const $ = id => document.getElementById(id);
-
-function el(tag, props = {}, ...filhos) {
-  const e = Object.assign(document.createElement(tag), props);
-  e.append(...filhos.filter(x => x !== null && x !== undefined));
-  return e;
-}
-async function pedir(acao, dados = {}) {
-  try {
-    const r = await fetch("/" + acao, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(dados)});
-    return await r.json();
-  } catch {
-    return {erro: "A tela perdeu o contato com o programa. Abra de novo o \"Abrir homebrew\"."};
-  }
-}
-let contador = 0;
-
-// Um grupo de campos: a coisa inteira, ou uma linha dentro dela (um bônus, um poder da trilha).
-class Grupo {
-  constructor(lista, respostas = {}, pai = null) {
-    this.pai = pai;
-    this.partes = [];  // as linhas de dentro já perguntam por ele enquanto é montado
-    this.partes = lista.map(campo => ({campo, ...this.desenhar(campo, respostas[campo.nome] ?? campo.padrao ?? "")}));
-    this.el = el("div", {className: "grupo"}, ...this.partes.map(p => p.el));
-    this.el.addEventListener("input", () => this.mostrar());
-    this.mostrar();
-  }
-  desenhar(campo, valor) {
-    const id = "c" + (++contador), ajuda = campo.ajuda ? el("small", {textContent: campo.ajuda}) : null;
-    const rotulo = (tag = "label") => el(tag, {textContent: campo.rotulo, htmlFor: id, className: (tag === "label" ? "" : "rotulo") + (campo.obrigatorio ? " falta" : "")});
-    const opcoes = () => (typeof campo.opcoes === "string" ? listas[campo.opcoes] : campo.opcoes).map(o => Array.isArray(o) ? o : [o, o]);
-    if (campo.tipo === "marcar") {
-      const caixa = el("input", {type: "checkbox", id, checked: valor === true});
-      return {el: el("div", {className: "marcar" + (campo.inteiro ? " inteiro" : "")}, el("label", {}, caixa, campo.rotulo)), ler: () => caixa.checked};
-    }
-    if (campo.tipo === "varios") {
-      const caixas = opcoes().map(([v, t]) => [v, t, el("input", {type: "checkbox", checked: valor.includes(v)})]);
-      return {el: el("div", {className: "inteiro", role: "group", ariaLabel: campo.rotulo}, rotulo("div"), el("div", {className: "varios"}, ...caixas.map(([, t, c]) => el("label", {}, c, t))), ajuda),
-              ler: () => caixas.filter(x => x[2].checked).map(x => x[0])};
-    }
-    if (campo.tipo === "linhas") return this.desenharLinhas(campo, valor || [], rotulo, ajuda);
-    let entrada;
-    if (campo.tipo === "lista") {
-      entrada = el("select", {id});
-      const todas = opcoes(), grupos = {};
-      if (!todas.some(o => o[0] === "")) entrada.append(new Option("escolha", ""));
-      for (const [v, t, g] of todas) {
-        if (g && !grupos[g]) entrada.append(grupos[g] = el("optgroup", {label: g}));
-        (g ? grupos[g] : entrada).append(new Option(t, v));
-      }
-      entrada.value = valor;
-      if (entrada.selectedIndex < 0) entrada.value = "";
-    } else if (campo.tipo === "longo") entrada = el("textarea", {id, value: valor});
-    else entrada = el("input", {type: "text", id, value: valor, inputMode: campo.tipo === "numero" ? "numeric" : "text"});
-    return {el: el("div", {className: campo.tipo === "longo" ? "inteiro" : ""}, rotulo(), entrada, ajuda), ler: () => entrada.value};
-  }
-  desenharLinhas(campo, valores, rotulo, ajuda) {
-    const linhas = [], lugar = el("div");
-    const por = valor => {
-      const grupo = new Grupo(campo.campos, valor, this), caixa = el("div", {className: "linha"}, grupo.el);
-      const linha = {grupo, caixa};
-      if (!campo.fixas) caixa.append(el("div", {className: "pe"}, el("button", {type: "button", className: "leve", textContent: "Tirar", onclick: () => {
-        linhas.splice(linhas.indexOf(linha), 1); caixa.remove();
-      }})));
-      linhas.push(linha); lugar.append(caixa);
-    };
-    if (campo.fixas && !valores.length) valores = [{}];
-    valores.forEach(por);
-    const mais = campo.fixas ? null : el("button", {type: "button", textContent: "Adicionar", onclick: () => por({}), ariaLabel: "Adicionar em " + campo.rotulo});
-    return {el: el("div", {className: "inteiro"}, rotulo("div"), lugar, mais, ajuda ? el("div", {}, ajuda) : null),
-            ler: () => linhas.map(l => l.grupo.ler()), mudou: () => linhas.forEach(l => l.grupo.mostrar())};
-  }
-  valor(nome) { return this.partes.find(p => p.campo.nome === nome)?.ler(); }
-  // "_uso" pergunta ao grupo de fora: o bônus quer saber se o poder tem uso ativo.
-  aparece(campo) {
-    return Object.entries(campo.se ?? {}).every(([nome, valores]) => valores.includes(nome[0] === "_" ? this.pai?.valor(nome.slice(1)) : this.valor(nome)));
-  }
-  mostrar() { for (const p of this.partes) { p.el.hidden = !this.aparece(p.campo); p.mudou?.(); } }
-  ler() { return Object.fromEntries(this.partes.filter(p => !p.el.hidden).map(p => [p.campo.nome, p.ler()])); }
-}
-
-const aviso = (texto, tipo) => el("div", {className: "aviso " + tipo, textContent: texto, role: tipo === "erro" ? "alert" : "status"});
+let nomes, campos, criados;
 function trocar(...filhos) { $("principal").replaceChildren(...filhos.filter(Boolean)); scrollTo(0, 0); }
 
 function atualizar(r) {

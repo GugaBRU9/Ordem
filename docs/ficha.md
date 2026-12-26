@@ -151,11 +151,10 @@ Cada função é tudo ou nada: se algo for inválido, dá erro e a ficha fica co
 
 ## O que a ficha ainda não faz
 
-- **Itens:** Defesa, carga e ataque saem sem equipamento, e a arma ou o item escolhido fica como texto.
 - **Condições:** nem as condições, nem imunidades como a de Sangue de Ferro contra veneno.
-- **Conjurar sozinho:** a ficha não gasta os PE, não faz o teste de Ocultismo (DT 20 + custo) nem tira a Sanidade, e não cobra 1 PE por rodada dos sustentados.
+- **Conjurar:** a tela gasta os PE, mas não faz o teste de Ocultismo (DT 20 + custo), não tira a Sanidade e não cobra 1 PE por rodada dos sustentados.
 - **PV temporários:** aparecem no ritual ativo, mas não há onde contar quantos sobraram.
-- **Usos:** o que se ativa pagando PE não é aplicado, e os usos por cena não são contados.
+- **Usos:** a tela gasta os PE do que se ativa, mas só aplica o efeito nos ataques, e os usos por cena não são contados.
 - **Sobrevivente que vira agente:** os bônus dessa troca ainda não são calculados.
 - **Evolução por patentes:** a regra opcional não está no banco.
-- **Tela:** por enquanto tudo é por código.
+- **Fora deste computador:** a tela ([tela.py](../tela.py)) só abre na máquina em que está rodando.

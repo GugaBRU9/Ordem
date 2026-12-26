@@ -183,6 +183,12 @@ def criar(conexao: sqlite3.Connection, nome: str, origem: str | int, classe: str
     return personagem_id
 
 
+def apagar(conexao: sqlite3.Connection, personagem_id: int) -> None:
+    """Apaga o personagem com tudo o que é dele. Não tem volta."""
+    if not conexao.execute("DELETE FROM personagens WHERE id = ?", (personagem_id,)).rowcount:
+        raise ValueError(f"não existe personagem com id {personagem_id}")
+
+
 def encher(conexao: sqlite3.Connection, personagem_id: int) -> None:
     """Deixa todos os valores atuais iguais aos máximos."""
     for recurso, maximo in _maximos(conexao, personagem_id).items():
@@ -204,13 +210,13 @@ def mudar_atual(conexao: sqlite3.Connection, personagem_id: int, recurso: str, q
 
 def mudar(conexao: sqlite3.Connection, personagem_id: int, **campos) -> None:
     """Muda nome, jogador, nex, nivel, estagio, trilha, elemento_de_afinidade, afinidade, sem_sanidade,
-    patente ou prestigio. O prestígio não muda a patente sozinho.
+    patente, prestigio ou um atributo inicial, como for_inicial. O prestígio não muda a patente sozinho.
 
     Subir o NEX traz sozinho o que a classe e a trilha dão. Baixar não apaga nada:
     os poderes acima do NEX atual só deixam de valer.
     """
     aceitos = {"nome", "jogador", "nex", "nivel", "estagio", "trilha", "elemento_de_afinidade", "afinidade", "sem_sanidade",
-               "patente", "prestigio"}
+               "patente", "prestigio", *(f"{atributo.lower()}_inicial" for atributo in ATRIBUTOS)}
     if errados := set(campos) - aceitos:
         raise ValueError(f"não dá para mudar {', '.join(sorted(errados))} por aqui")
     if "trilha" in campos:
@@ -235,6 +241,8 @@ def mudar(conexao: sqlite3.Connection, personagem_id: int, **campos) -> None:
             raise ValueError("esta classe precisa de pelo menos NEX 5% ou nível 1")
     elif campos.get("nex") or campos.get("nivel"):
         raise ValueError("Mundano e Sobrevivente ficam em NEX 0%")
+    if campos.get("afinidade", personagem["afinidade"]) and not campos.get("elemento_de_afinidade", personagem["elemento_de_afinidade"]):
+        raise ValueError("para ter afinidade, escolha o elemento dela")
     if "estagio" in campos and (personagem["progride_por"] != "estágio" or campos["estagio"] is None):
         raise ValueError("só o Sobrevivente tem estágio, e ele não pode ficar vazio")
     if campos:
@@ -497,7 +505,7 @@ def pegar_item(conexao: sqlite3.Connection, personagem_id: int, item: str | int,
     if not achado:
         raise ValueError(f"não existe item com id {item_id}")
     if conexao.execute("SELECT 1 FROM poder_itens WHERE item_id = ?", (item_id,)).fetchone():
-        raise ValueError(f"{achado[0]} entra sozinha com o poder que a dá: use dar_poder")
+        raise ValueError(f"{achado[0]} entra sozinha com o poder que a dá")
     linha = {"personagem_id": personagem_id, "item_id": item_id, "quantidade": quantidade, "apelido": apelido,
              "em_uso": int(em_uso), "conta_no_limite": int(conta_no_limite)} | _escolha(conexao, achado[1], escolha, achado[0])
     with _mudanca(conexao, personagem_id):
@@ -510,7 +518,7 @@ def largar_item(conexao: sqlite3.Connection, linha: int, quantidade: int | None 
     """Tira o item, ou só parte da quantidade."""
     item = _item(conexao, linha)
     if conexao.execute("SELECT 1 FROM poder_itens WHERE item_id = ?", (item["item_id"],)).fetchone():
-        raise ValueError(f"{item['nome']} vem de um poder e sai junto com ele. Para desfazer, use guardar_item")
+        raise ValueError(f"{item['nome']} vem de um poder e sai junto com ele. Para desfazer, guarde o item")
     with _mudanca(conexao, item["personagem_id"]):
         if quantidade is None or quantidade == item["quantidade"]:
             conexao.execute("DELETE FROM personagem_itens WHERE id = ?", (linha,))

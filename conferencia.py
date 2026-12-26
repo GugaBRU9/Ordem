@@ -30,20 +30,52 @@ CABE_NO_ITEM = {
     "1 acessório ou arma de fogo": lambda item: any(cabe({"cabe_em": onde}, item) for onde in ("acessório", "arma de fogo"))}
 
 
+class Aviso(str):
+    """Um aviso que se resolve com uma escolha. fazer diz qual, para a tela abrir a janela certa."""
+
+    def __new__(cls, texto: str, abrir: str, **detalhes):
+        aviso = super().__new__(cls, texto)
+        aviso.fazer = {"abrir": abrir} | detalhes
+        return aviso
+
+
+def _livre(momentos: list[int], usados: list[int]) -> int | None:
+    """O primeiro NEX em que ainda sobra uma escolha. usados: os NEX das que já foram feitas."""
+    return min((Counter(momentos) - Counter(usados)).elements(), default=None)
+
+
+def _pericias_da_ficha(ficha: dict) -> dict[int, tuple]:
+    return {pericia["id"]: (nome, pericia) for nome, pericia in ficha["pericias"].items()}
+
+
+def falta_para_ter(conexao: sqlite3.Connection, personagem_id: int) -> dict[int, list[str]]:
+    """Para cada poder do banco, os requisitos que este personagem ainda não cumpre."""
+    ficha = calcular(conexao, personagem_id)
+    p, poderes = ficha["personagem"], [poder for poder in ficha["poderes"] if poder["como_recebeu"] != "item"]
+    permanentes = {a: total(c) for a, c in somar_atributos(p, efeitos_ativos(conexao, p, poderes)).items()}
+    tidos = {poder["poder_id"] for poder in poderes}
+    return {poder["id"]: _requisitos_que_faltam(conexao, poder | {"poder_id": poder["id"], "escolhas": {}}, p, poderes, permanentes,
+                                                _pericias_da_ficha(ficha), tidos)
+            for poder in linhas(conexao, "SELECT id, tipo, elemento FROM poderes")}
+
+
 def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
-    """O que falta escolher e o que foge das regras. Lista vazia quer dizer tudo certo."""
+    """O que falta escolher e o que foge das regras. Lista vazia quer dizer tudo certo.
+
+    O que se resolve com uma escolha vem como Aviso.
+    """
     ficha = calcular(conexao, personagem_id)
     p, avisos = ficha["personagem"], []
     # O que um item empresta não conta como poder dele.
     poderes = [poder for poder in ficha["poderes"] if poder["como_recebeu"] != "item"]
     nex, estagio = p["nex_da_classe"], p["estagio"] or 0
-    pericias = {pericia["id"]: (nome, pericia) for nome, pericia in ficha["pericias"].items()}
+    pericias = _pericias_da_ficha(ficha)
     # Sem as condições do momento e sem os ajustes do mestre.
     permanentes = {a: total(c) for a, c in somar_atributos(p, efeitos_ativos(conexao, p, poderes)).items()}
 
-    def contar(feitas, devidas, o_que):
+    def contar(feitas, devidas, o_que, abrir, **detalhes):
         if feitas < devidas:
-            avisos.append(f"falta escolher {o_que} ({devidas - feitas})")
+            avisos.append(Aviso(f"falta escolher {o_que} ({devidas - feitas})", abrir, **detalhes))
         elif feitas > devidas:
             avisos.append(f"sobra {o_que} ({feitas - devidas})")
 
@@ -51,7 +83,7 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
     pontos = conexao.execute("SELECT pontos_de_atributo FROM classes WHERE id = ?", (p["classe_id"],)).fetchone()[0]
     iniciais = {atributo: p[f"{atributo.lower()}_inicial"] for atributo in ATRIBUTOS}
     if sum(iniciais.values()) != 5 + pontos:
-        avisos.append(f"atributos iniciais somam {sum(iniciais.values())}, e a classe dá {5 + pontos}")
+        avisos.append(Aviso(f"atributos iniciais somam {sum(iniciais.values())}, e a classe dá {5 + pontos}", "editar"))
     avisos += [f"{atributo} inicial {valor} passa de 3" for atributo, valor in iniciais.items() if valor > 3]
     maximo = 3 if p["progride_por"] == "estágio" else 5
     avisos += [f"{atributo} {valor} passa de {maximo}" for atributo, valor in permanentes.items() if valor > maximo]
@@ -61,7 +93,7 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
     if p["trilha_id"] and p["classe_da_trilha"] is None and p["progride_por"] != "NEX":
         avisos.append(f"{p['trilha']} avança por NEX, e {p['classe']} não")
     if not p["trilha_id"] and (estagio >= 2 if por_estagio else nex >= 10):
-        avisos.append("falta escolher a trilha")
+        avisos.append(Aviso("falta escolher a trilha", "trilha"))
     if p["trilha_id"] and (estagio < 2 if por_estagio else nex < 10):
         avisos.append("a trilha só vem no 2º estágio" if por_estagio else "a trilha só vem em NEX 10%")
     if p["trilha_id"]:
@@ -70,32 +102,45 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
         if exigida and (not pericias[exigida][1]["grau"] or profissao not in (None, pericias[exigida][1]["profissao"])):
             avisos.append(f"{p['trilha']} exige treino em {pericias[exigida][0]}{f' ({profissao})' if profissao else ''}")
     if not p["elemento_de_afinidade"] and (p["nex"] >= NEX_DA_AFINIDADE or (p["sofre_alteracoes"] and nex >= 10)):
-        avisos.append("falta escolher o elemento de afinidade")
+        avisos.append(Aviso("falta escolher o elemento de afinidade", "elemento"))
     if p["afinidade"] and p["nex"] < NEX_DA_AFINIDADE:
         avisos.append("a afinidade só vem a partir de NEX 50%")
     if p["estagio"] and not por_estagio:
         avisos.append("os bônus de Sobrevivente que virou agente ainda não são calculados")
 
     # Vagas de poder da classe
-    vagas = conexao.execute("""SELECT count(*) FROM classe_ganhos WHERE classe_id = ? AND ganho = 'escolher poder'
-                               AND (nex <= ? OR estagio <= ?)""", (p["classe_id"], nex, estagio)).fetchone()[0]
-    contar(sum(poder["como_recebeu"] == "escolha" for poder in poderes), vagas, "poder de classe")
+    vagas = [momento for (momento,) in conexao.execute("""
+        SELECT coalesce(nex, -estagio) FROM classe_ganhos WHERE classe_id = ? AND ganho = 'escolher poder'
+        AND (nex <= ? OR estagio <= ?)""", (p["classe_id"], nex, estagio))]
+    escolhidos = [poder["no_nex"] for poder in poderes if poder["como_recebeu"] == "escolha"]
+    contar(len(escolhidos), len(vagas), "poder de classe", "poder", como="escolha",
+           no_nex=None if por_estagio else _livre(vagas, escolhidos))
 
     # Treinos
     motivos = Counter(treino["motivo"] for treino in ficha["treinos"])
     escolher, por_grau = conexao.execute("SELECT pericias_a_escolher, pericias_por_grau FROM classes WHERE id = ?",
                                          (p["classe_id"],)).fetchone()
     fixas = conexao.execute("SELECT count(*) FROM classe_pericias WHERE classe_id = ?", (p["classe_id"],)).fetchone()[0]
-    contar(motivos["classe"], fixas + escolher + iniciais["INT"], "perícia da classe")
     treinadas_pela_classe = {t["pericia_id"] for t in ficha["treinos"] if t["motivo"] == "classe"}
-    for uma, outra in conexao.execute("""SELECT pericia_id, ou_pericia_id FROM classe_pericias
-                                         WHERE classe_id = ? AND ou_pericia_id IS NOT NULL""", (p["classe_id"],)):
-        if not {uma, outra} & treinadas_pela_classe:
-            avisos.append(f"a classe pede {pericias[uma][0]} ou {pericias[outra][0]}")
-    contar(motivos["origem"], conexao.execute("""
-        SELECT pericias_a_escolher + (SELECT count(*) FROM origem_pericias WHERE origem_id = o.id)
-        FROM origens o WHERE id = ?""", (p["origem_id"],)).fetchone()[0], "perícia da origem")
-    contar(motivos["aumento de Intelecto"], max(permanentes["INT"] - iniciais["INT"], 0), "perícia por aumento de Intelecto")
+    # "Uma ou outra" vem antes das livres e não conta nelas: senão, daria para gastar tudo nas livres.
+    pares = [par for par in conexao.execute("""SELECT pericia_id, ou_pericia_id FROM classe_pericias
+                                               WHERE classe_id = ? AND ou_pericia_id IS NOT NULL""", (p["classe_id"],))
+             if not set(par) & treinadas_pela_classe]
+    for uma, outra in pares:
+        avisos.append(Aviso(f"a classe pede {pericias[uma][0]} ou {pericias[outra][0]}", "treino", motivo="classe", so=[uma, outra]))
+    devidas = fixas + escolher + iniciais["INT"]
+    contar(motivos["classe"] + min(len(pares), max(devidas - motivos["classe"], 0)), devidas, "perícia da classe", "treino", motivo="classe")
+    da_origem, regra = conexao.execute("""
+        SELECT pericias_a_escolher + (SELECT count(*) FROM origem_pericias WHERE origem_id = o.id), regra_da_escolha
+        FROM origens o WHERE id = ?""", (p["origem_id"],)).fetchone()
+    contar(motivos["origem"], da_origem, "perícia da origem", "treino", motivo="origem", regra=regra)
+    # O NEX de cada ponto importa: a perícia dele já pode subir de grau depois.
+    aumentos = [e["recebido"]["no_nex"] or 0 for e in efeitos_ativos(conexao, p, poderes)
+                if e["codigo"] == "atributo_int" and e["operacao"] == "somar" and not e["condicao"] and not e["situacao"]
+                for _ in range(e["valor_fixo"] or 0)]
+    contar(motivos["aumento de Intelecto"], max(permanentes["INT"] - iniciais["INT"], 0), "perícia por aumento de Intelecto",
+           "treino", motivo="aumento de Intelecto",
+           no_nex=_livre(aumentos, [t["no_nex"] for t in ficha["treinos"] if t["motivo"] == "aumento de Intelecto"]))
     if por_grau is not None:
         for momento in NEX_DOS_GRAUS:
             if nex >= momento:
@@ -103,14 +148,15 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
                            if (poder["no_nex"] or 0) <= momento]
                 intelecto = total(somar_atributos(p, efeitos_ativos(conexao, p, ate_ali))["INT"])
                 feitos = sum(t["motivo"] == "grau de treinamento" and t["no_nex"] == momento for t in ficha["treinos"])
-                contar(feitos, por_grau + intelecto, f"perícia para subir de grau em NEX {momento}%")
+                contar(feitos, por_grau + intelecto, f"perícia para subir de grau em NEX {momento}%", "treino",
+                       motivo="grau de treinamento", no_nex=momento)
     por_pericia = Counter(t["pericia_id"] for t in ficha["treinos"] if t["motivo"] in ("origem", "classe", "aumento de Intelecto"))
     avisos += [f"{pericias[i][0]} foi treinada {vezes} vezes, e só uma conta" for i, vezes in por_pericia.items() if vezes > 1]
     for nome, pericia in pericias.values():
         if pericia["grau"] >= 2 and nex < NEX_DOS_GRAUS[pericia["grau"] - 2]:
             avisos.append(f"{nome} {GRAUS[pericia['grau']]} antes de NEX {NEX_DOS_GRAUS[pericia['grau'] - 2]}%")
         if nome == "Profissão" and pericia["grau"] and not pericia["profissao"]:
-            avisos.append("falta dizer qual é a Profissão")
+            avisos.append(Aviso("falta dizer qual é a Profissão", "profissao"))
 
     # Poderes
     opcoes = {i for (i,) in conexao.execute("SELECT poder_id FROM classe_poderes WHERE classe_id = ?", (p["classe_id"],))}
@@ -124,13 +170,14 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
         if not poder["pela_afinidade"]:
             for escolha, regra in conexao.execute("SELECT escolha, regra FROM poder_escolhas WHERE poder_id = ?", (poder["poder_id"],)):
                 if escolha not in poder["escolhas"]:
-                    avisos.append(f"{nome}: falta escolher {escolha}{f' ({regra})' if regra else ''}")
+                    avisos.append(Aviso(f"{nome}: falta escolher {escolha}{f' ({regra})' if regra else ''}", "escolha",
+                                        linha=poder["id"], escolha=escolha, regra=regra))
         elif not p["afinidade"] or poder["elemento"] not in (None, p["elemento_de_afinidade"]):
             avisos.append(f"{nome}: a segunda vez pede afinidade com o elemento dele")
         elif not vezes[poder["poder_id"]]:
             avisos.append(f"{nome}: a segunda vez pede já ter o poder")
         if poder["poder_id"] in dao_poder and poder["id"] not in deram:
-            avisos.append(f"{nome}: falta escolher o poder que ele dá")
+            avisos.append(Aviso(f"{nome}: falta escolher o poder que ele dá", "poder", vem_de=poder["id"]))
         if vezes[poder["poder_id"]] > 1 and not poder["repetivel"] and poder["tipo"] != "habilidade" and poder["poder_id"] not in ja_avisados:
             ja_avisados.add(poder["poder_id"])
             avisos.append(f"{poder['nome']} só pode ser escolhido uma vez")
@@ -162,6 +209,8 @@ def _rituais(conexao, ficha: dict, atributos: dict) -> list[str]:
         if linha["id"] in conhecidos:
             do_poder[linha["personagem_poder_id"]].append((linha["no_nex"], conhecidos[linha["id"]]))
     atual = _circulo_em(NEX_DOS_CIRCULOS, p["nex_da_classe"])
+    # Escolhido pelo Outro Lado: três rituais no começo e um a cada aumento.
+    dos_aumentos = [nex for (nex,) in conexao.execute("SELECT nex FROM niveis WHERE nivel BETWEEN 1 AND ? ORDER BY nivel", (p["degrau"],))]
     # Por poder: quantos rituais, e o maior círculo que cabe a quem aprende em cada NEX.
     ensinam = {161: (3 + p["degrau"] - 1, lambda nex: _circulo_em(NEX_DOS_CIRCULOS, nex)),
                168: (1, lambda nex: _circulo_em(NEX_DE_APRENDER_RITUAL, nex)),
@@ -174,8 +223,13 @@ def _rituais(conexao, ficha: dict, atributos: dict) -> list[str]:
         if poder["poder_id"] in ensinam and not poder["pela_afinidade"]:
             nome, (quantos, maior) = f"{poder['nome']} [{poder['id']}]", ensinam[poder["poder_id"]]
             tidos = do_poder[poder["id"]]
-            if len(tidos) != quantos:
-                avisos.append(f"{nome}: {'falta escolher' if len(tidos) < quantos else 'sobra'} ritual ({abs(quantos - len(tidos))})")
+            if len(tidos) < quantos:
+                quando = (_livre(dos_aumentos[:1] * 2 + dos_aumentos, [nex for nex, _ in tidos]) if poder["poder_id"] == 161
+                          else poder["no_nex"] if poder["poder_id"] in (168, 299) else None)
+                avisos.append(Aviso(f"{nome}: falta escolher ritual ({quantos - len(tidos)})", "ritual", pelo_poder=poder["id"],
+                                    no_nex=quando, circulo=maior(p["nex_da_classe"] if quando is None else quando)))
+            elif len(tidos) > quantos:
+                avisos.append(f"{nome}: sobra ritual ({len(tidos) - quantos})")
             avisos += [f"{nome}: {ritual['nome']} é de {ritual['circulo']}º círculo, e o máximo era {maior(nex)}º"
                        for nex, ritual in tidos if ritual["circulo"] > maior(nex)]
         predileto = poder["escolhas"].get("ritual") if poder["poder_id"] == RITUAL_PREDILETO else None
@@ -250,7 +304,7 @@ def _itens(conexao, ficha: dict) -> list[str]:
     for item in itens:
         nome = f"{item['nome']} [{item['id']}]"
         if item["escolhe"] and not (item["pericia_id"] or item["elemento"] or item["ritual_id"] or item["poder_id"] or item["ser"]):
-            avisos.append(f"{nome}: falta escolher {item['escolhe']}")
+            avisos.append(Aviso(f"{nome}: falta escolher {item['escolhe']}", "item", linha=item["id"]))
         if item["unico"] and item["quantidade"] > 1:
             avisos.append(f"{nome}: só existe um")
         for m in item["modificacoes"]:

@@ -465,26 +465,34 @@ def _media(dados: str) -> float:
     return quantos * (faces + 1) / 2
 
 
-def texto_do_dano(ataque: dict, critico: bool = False) -> str:
-    """'1d10+3 de corte + 1d8 de Sangue'. No crítico, só os dados da arma são multiplicados."""
+def partes_do_dano(ataque: dict, critico: bool = False) -> list[dict]:
+    """O que rolar: dados ("2d8" ou nada), mais e tipo. No crítico, só os dados da arma são multiplicados.
+
+    sorteado: a arma não tem dano fixo, e ele sai do sorteio dela.
+    """
     vezes, maximo = (ataque["multiplicador"], ataque["maximo_no_critico"]) if critico else (1, False)
 
-    def parte(dados, bonus, tipo, multiplica):
-        if not dados:
-            return f"{numero(bonus)} de {tipo}"
-        quantos, faces = map(int, dados.split("d"))
-        quantos *= vezes if multiplica else 1
-        if maximo:
-            return f"{quantos * faces + bonus} de {tipo}"
-        return f"{quantos}d{faces}{f'{bonus:+d}'.replace('-', '–') if bonus else ''} de {tipo}"
+    def parte(dados, mais, tipo, multiplica):
+        if dados:
+            quantos, faces = map(int, dados.split("d"))
+            quantos *= vezes if multiplica else 1
+            dados, mais = (None, quantos * faces + mais) if maximo else (f"{quantos}d{faces}", mais)
+        return {"dados": dados, "mais": mais, "tipo": tipo, "sorteado": False}
 
     if ataque["tipo_de_dano"] is None:
-        return "sem dano"
-    bonus = total(ataque["bonus_do_dano"])
-    partes = [parte(ataque["dano"], bonus, ataque["tipo_de_dano"], True) if ataque["dano"] else
-              f"dano sorteado{f' {bonus:+d}'.replace('-', '–') if bonus else ''} de {ataque['tipo_de_dano']}"]
-    partes += [parte(extra["dados"], extra["mais"], extra["tipo_de_dano"], extra["multiplica"]) for extra in ataque["extras"]]
-    return " + ".join(partes)
+        return []
+    da_arma = parte(ataque["dano"], total(ataque["bonus_do_dano"]), ataque["tipo_de_dano"], True) | {"sorteado": not ataque["dano"]}
+    return [da_arma] + [parte(extra["dados"], extra["mais"], extra["tipo_de_dano"], extra["multiplica"]) for extra in ataque["extras"]]
+
+
+def texto_do_dano(ataque: dict, critico: bool = False) -> str:
+    """'1d10+3 de corte + 1d8 de Sangue'."""
+    def texto(parte):
+        mais = f"{parte['mais']:+d}".replace("-", "–") if parte["mais"] else ""
+        if parte["sorteado"]:
+            return f"dano sorteado{f' {mais}' if mais else ''} de {parte['tipo']}"
+        return f"{parte['dados'] + mais if parte['dados'] else numero(parte['mais'])} de {parte['tipo']}"
+    return " + ".join(map(texto, partes_do_dano(ataque, critico))) or "sem dano"
 
 
 def texto_da_opcao(opcao: dict) -> str:

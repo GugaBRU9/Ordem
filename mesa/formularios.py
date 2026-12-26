@@ -212,14 +212,17 @@ TABELA = {"poder": "poderes", "origem": "origens", "trilha": "trilhas", "item": 
           "ritual": "rituais", "condicao": "condicoes", "pericia": "pericias"}
 
 
+GRUPOS_DE_ALVOS = {1: "Atributos", 2: "Máximos e limites", 3: "Perícias e testes", 4: "Defesa e resistências", 5: "Ataque, itens e rituais",
+                   6: "Cenas"}
+
+
 def opcoes(conexao: sqlite3.Connection) -> dict[str, list]:
     """As listas que dependem do banco, com o que a mesa já criou."""
-    grupos = {1: "Atributos", 2: "Máximos e limites", 3: "Perícias e testes", 4: "Defesa e resistências", 5: "Ataque, itens e rituais", 6: "Cenas"}
     alvos = linhas(conexao, "SELECT codigo, nome, etapa FROM alvos ORDER BY etapa, id")
 
     def nomes(sql):
         return [nome for (nome,) in conexao.execute(sql)]
-    do_item = [[a["codigo"], a["nome"].removeprefix("Perícia: ").removeprefix("Atributo: "), grupos[a["etapa"]]]
+    do_item = [[a["codigo"], a["nome"].removeprefix("Perícia: ").removeprefix("Atributo: "), GRUPOS_DE_ALVOS[a["etapa"]]]
                for a in alvos if a["codigo"] not in SEM_BONUS and not a["codigo"].startswith("prof_")]
     return {
         "alvos_do_item": do_item, "alvos_do_poder": [a for a in do_item if a[0] not in SO_DO_ITEM],
@@ -256,13 +259,16 @@ def conferir(campos: list[dict], respostas: dict, listas: dict, onde: str = "") 
             elif campo.get("obrigatorio"):
                 erros.append(f"{rotulo}: falta preencher")
             continue
-        if campo["tipo"] == "numero":
+        if campo["tipo"] in ("numero", "passo"):
             if not re.fullmatch(r"[+-]?\d+", str(valor)):
                 erros.append(f"{rotulo}: precisa ser um número inteiro")
                 continue
             valor = int(valor)
             if valor < campo.get("minimo", valor):
                 erros.append(f"{rotulo}: precisa ser {campo['minimo']} ou mais")
+                continue
+            if valor > campo.get("maximo", valor):
+                erros.append(f"{rotulo}: precisa ser {campo['maximo']} ou menos")
                 continue
         elif campo["tipo"] in ("lista", "varios"):
             aceitas = [o[0] if isinstance(o, list) else o for o in

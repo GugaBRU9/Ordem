@@ -1,9 +1,10 @@
-"""Abre no navegador a tela para criar homebrew sem código. Só este computador consegue acessar.
+"""Abre no navegador a tela das fichas e a de criar homebrew, sem código. Só este computador consegue acessar.
 
     python tela.py            usa dados/ordem.db
     python tela.py outro.db   usa outro banco, para experimentar
 
-O que cada formulário pergunta está em mesa/formularios.py. mesa/leitor.py lê o texto colado.
+mesa/fichas.py cuida da tela da ficha. O que cada formulário de homebrew pergunta está em
+mesa/formularios.py, e mesa/leitor.py lê o texto colado.
 """
 
 import json
@@ -17,14 +18,18 @@ from pathlib import Path
 
 import criar_fichas
 from banco import BANCO, conectar
-from mesa import formularios, leitor
+from mesa import fichas, formularios, leitor
 
 PORTA = 8420
-PAGINA = Path(__file__).parent / "mesa" / "pagina.html"
+MESA = Path(__file__).parent / "mesa"
+PAGINAS = {"/": ("ficha.html", "text/html"), "/homebrew": ("homebrew.html", "text/html"), "/ficha.js": ("ficha.js", "text/javascript"),
+           "/comum.js": ("comum.js", "text/javascript"), "/estilo.css": ("estilo.css", "text/css")}
 
 
-def em_portugues(erro: Exception) -> str:
+def em_portugues(erro: Exception, na_ficha: bool = False) -> str:
     texto = str(erro)
+    if na_ficha and texto.startswith("UNIQUE"):
+        return "O personagem já tem isto."
     if texto.startswith("UNIQUE"):
         return "Já existe algo com este nome. Se for uma versão da mesa, mude um pouco o nome, como \"Nome (rework)\"."
     if texto.startswith("FOREIGN KEY"):
@@ -38,7 +43,9 @@ def responder(banco: Path, acao: str, pedido: dict) -> dict:
         conexao.execute("BEGIN")
         try:
             tipo, id_ = pedido.get("tipo"), pedido.get("id")
-            if acao == "inicio":
+            if acao.startswith("ficha/"):
+                saida = fichas.responder(conexao, acao, pedido)
+            elif acao == "inicio":
                 saida = {"nomes": formularios.NOMES, "campos": formularios.CAMPOS}
             elif acao == "abrir":
                 saida = {"respostas": formularios.abrir(conexao, tipo, id_)}
@@ -57,7 +64,7 @@ def responder(banco: Path, acao: str, pedido: dict) -> dict:
             conexao.commit()
         except (ValueError, sqlite3.Error) as erro:
             conexao.rollback()
-            return {"erro": em_portugues(erro)}
+            return {"erro": em_portugues(erro, acao.startswith("ficha/"))}
         if acao in ("inicio", "salvar", "apagar"):
             saida |= {"listas": formularios.opcoes(conexao), "criados": formularios.listar(conexao)}
         return saida
@@ -81,8 +88,9 @@ class Tela(BaseHTTPRequestHandler):
         return self.headers.get("Host") in aqui and (origem is None or origem in [f"http://{x}" for x in aqui])
 
     def do_GET(self):
-        if self.path == "/" and self._daqui():
-            self._enviar(200, "text/html", PAGINA.read_bytes())
+        if self.path in PAGINAS and self._daqui():
+            arquivo, tipo = PAGINAS[self.path]
+            self._enviar(200, tipo, (MESA / arquivo).read_bytes())
         else:
             self._enviar(404, "text/plain", "Não achei.".encode())
 
@@ -118,7 +126,7 @@ def main() -> None:
         print(f"A tela já está aberta em {endereco}")
         webbrowser.open(endereco)
         return
-    print(f"Tela de homebrew aberta em {endereco}\nPara fechar, feche esta janela.")
+    print(f"Fichas abertas em {endereco}\nPara fechar, feche esta janela.")
     if "--sem-navegador" not in sys.argv:
         webbrowser.open(endereco)
     try:
