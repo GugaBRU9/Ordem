@@ -1,0 +1,4 @@
+# O banco é refeito por cadastrar_tudo.py e guarda as fichas pessoais.
+dados/
+__pycache__/
+*.pyc
