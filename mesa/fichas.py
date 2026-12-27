@@ -7,6 +7,7 @@
 Quem chama confirma ou desfaz a transação, como em formularios.py.
 """
 
+import json
 import re
 import sqlite3
 from collections import Counter, defaultdict
@@ -38,11 +39,15 @@ def _campo(nome: str, rotulo: str, tipo: str = "texto", **resto) -> dict:
     return {"nome": nome, "rotulo": rotulo, "tipo": tipo} | resto
 
 
+AJUDA_DO_NEX = "Sobe 1 por círculo de cada ritual aprendido, e 1, 2 ou 5 conforme a exposição."
+
+
 def _campos_de_criar(conexao) -> list[dict]:
     classes = linhas(conexao, "SELECT id, nome, progride_por, pd_inicial FROM classes ORDER BY id")
 
     def so(condicao):
         return {"classe": [str(c["id"]) for c in classes if condicao(c)]}
+    por_nex = so(lambda c: c["progride_por"] == "NEX")
     niveis = [str(n) for (n,) in conexao.execute("SELECT nex FROM niveis WHERE nivel > 0 ORDER BY nivel")]
     return [
         _campo("nome", "Nome do personagem", obrigatorio=True), _campo("jogador", "Jogador"),
@@ -50,14 +55,14 @@ def _campos_de_criar(conexao) -> list[dict]:
         _campo("origem", "Origem", "lista", obrigatorio=True,
                opcoes=[[str(i), nome] for i, nome in conexao.execute("SELECT id, nome FROM origens ORDER BY nome")]),
         *(_campo(a, NOME_DO_ATRIBUTO[a], "passo", minimo=0, maximo=5, padrao="1") for a in f.ATRIBUTOS),
-        _campo("nex", "NEX", "lista", padrao="5", opcoes=[[n, f"{n}%"] for n in niveis], se=so(lambda c: c["progride_por"] == "NEX")),
+        _campo("com_nivel", "Usar a regra de nível separado do NEX", "marcar", inteiro=True, se=por_nex),
+        _campo("nivel", "Nível", "lista", padrao="1", opcoes=[str(n) for n in range(1, 21)], se=por_nex | {"com_nivel": [True]}),
+        _campo("nex", "NEX", "lista", padrao="5", opcoes=[[n, f"{n}%"] for n in niveis], se=por_nex | {"com_nivel": [False, None]}),
+        _campo("nex_exposto", "NEX", "passo", padrao="0", minimo=0, maximo=99, se=por_nex | {"com_nivel": [True]}, ajuda=AJUDA_DO_NEX),
         _campo("estagio", "Estágio", "lista", padrao="1", opcoes=[str(n) for n in range(1, 6)],
                se=so(lambda c: c["progride_por"] == "estágio")),
         _campo("patente", "Patente", "lista", padrao="1",
                opcoes=[[str(i), nome] for i, nome in conexao.execute("SELECT id, nome FROM patentes ORDER BY id")]),
-        _campo("com_nivel", "Usar a regra de nível separado do NEX", "marcar", inteiro=True, se=so(lambda c: c["progride_por"] == "NEX")),
-        _campo("nivel", "Nível", "lista", padrao="1", opcoes=[str(n) for n in range(1, 21)],
-               se=so(lambda c: c["progride_por"] == "NEX") | {"com_nivel": [True]}),
         _campo("sem_sanidade", "Jogar sem Sanidade, com pontos de Determinação", "marcar", inteiro=True,
                se=so(lambda c: c["pd_inicial"] is not None))]
 
@@ -70,9 +75,11 @@ def _campos_de_editar(conexao, personagem: dict) -> list[dict]:
         _campo("nome", "Nome do personagem", obrigatorio=True), _campo("jogador", "Jogador"),
         *(_campo(f"{a.lower()}_inicial", f"{NOME_DO_ATRIBUTO[a]} inicial", "passo", minimo=0, maximo=5) for a in f.ATRIBUTOS)]
     if personagem["progride_por"] == "NEX":
-        campos += [_campo("nex", "NEX", "lista", opcoes=[[str(n), f"{n}%"] for (n,) in conexao.execute("SELECT nex FROM niveis ORDER BY nex")]),
-                   _campo("nivel", "Nível", "lista", opcoes=[["", "o mesmo do NEX"], *(str(n) for n in range(1, 21))],
-                          ajuda="Só para a regra de nível separado do NEX.")]
+        niveis = [str(n) for n in range(1, 21)]
+        campos += [_campo("nivel", "Nível", "lista", opcoes=[["", "o mesmo do NEX"], *niveis], ajuda="Só para a regra de nível separado do NEX."),
+                   _campo("nex", "NEX", "lista", obrigatorio=True, se={"nivel": ["", None]},
+                          opcoes=[[str(n), f"{n}%"] for (n,) in conexao.execute("SELECT nex FROM niveis WHERE nivel > 0 ORDER BY nex")]),
+                   _campo("nex_exposto", "NEX", "passo", minimo=0, maximo=99, obrigatorio=True, se={"nivel": niveis}, ajuda=AJUDA_DO_NEX)]
     elif personagem["progride_por"] == "estágio":
         campos.append(_campo("estagio", "Estágio", "lista", opcoes=[str(n) for n in range(1, 6)], obrigatorio=True))
     if personagem["progride_por"] != "não progride":
@@ -89,7 +96,7 @@ def _campos_de_editar(conexao, personagem: dict) -> list[dict]:
 
 
 def _respostas_de_editar(personagem: dict, campos: list[dict]) -> dict:
-    da_ficha = personagem | {"trilha": personagem["trilha_id"], "patente": personagem["patente_id"]}
+    da_ficha = personagem | {"trilha": personagem["trilha_id"], "patente": personagem["patente_id"], "nex_exposto": personagem["nex"]}
     return {c["nome"]: bool(valor) if c["tipo"] == "marcar" else "" if valor is None else str(valor)
             for c in campos for valor in [da_ficha[c["nome"]]]}
 
@@ -257,6 +264,13 @@ def _pode_tirar(poder: dict) -> bool:
             and (poder["como_recebeu"], poder["tipo"]) != ("exposição", "alteração"))
 
 
+def _momento(personagem: dict, nex: int, da_exposicao: bool = False) -> str:
+    """'NEX 15%' ou, com a regra de nível, 'nível 3'. O que vem da exposição é sempre pelo NEX."""
+    if personagem["nivel"] is None or da_exposicao:
+        return f"NEX {nex}%"
+    return f"nível {20 if nex == 99 else nex // 5}"
+
+
 def _ver_poderes(conexao, ficha: dict) -> list[dict]:
     pericias = {x["id"]: nome for nome, x in ficha["pericias"].items()}
     textos = {i: (descricao, afinidade) for i, descricao, afinidade in conexao.execute("SELECT id, descricao, afinidade FROM poderes")}
@@ -273,7 +287,8 @@ def _ver_poderes(conexao, ficha: dict) -> list[dict]:
                      else ficha["nome_do_ritual"].get(valor) if pedida["escolha"] == "ritual" else valor)
             escolhas.append({"escolha": pedida["escolha"], "regra": pedida["regra"], "valor": valor, "texto": texto})
         descricao, afinidade = textos[poder["poder_id"]]
-        quando = f"{poder['no_estagio']}º estágio" if poder["no_estagio"] else f"NEX {poder['no_nex']}%" if poder["no_nex"] else ""
+        quando = f"{poder['no_estagio']}º estágio" if poder["no_estagio"] else _momento(
+            ficha["personagem"], poder["no_nex"], poder["como_recebeu"] == "exposição") if poder["no_nex"] else ""
         saida.append({
             "linha": None if do_item else poder["id"], "poder_id": poder["poder_id"], "nome": poder["nome"], "tipo": poder["tipo"],
             "elemento": poder["elemento"], "segunda": segunda, "descricao": afinidade if segunda and afinidade else descricao,
@@ -347,12 +362,16 @@ def ver(conexao: sqlite3.Connection, personagem_id: int, condicoes=()) -> dict:
     campos = _campos_de_editar(conexao, personagem)
     treinos = defaultdict(list)
     for t in ficha["treinos"]:
-        treinos[t["pericia_id"]].append({"id": t["id"], "texto": t["motivo"] + (f", NEX {t['no_nex']}%" if t["no_nex"] else "")})
+        treinos[t["pericia_id"]].append({"id": t["id"], "texto": t["motivo"] + (f", {_momento(personagem, t['no_nex'])}" if t["no_nex"] else "")})
     return {
         "id": personagem_id, "nome": personagem["nome"], "jogador": personagem["jogador"], "classe": personagem["classe"],
         "classe_id": personagem["classe_id"], "trilha": personagem["trilha"], "origem": personagem["origem"],
         "progresso": _progresso(personagem), "proximo": _proximo(conexao, personagem)[1], "sem_sanidade": bool(personagem["sem_sanidade"]),
         "com_nivel": personagem["nivel"] is not None,
+        "virar_agente": personagem["progride_por"] == "estágio" and [
+            _campo("classe", "Classe", "lista", obrigatorio=True, opcoes=[[str(i), nome] for i, nome in conexao.execute(
+                "SELECT id, nome FROM classes WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id", (json.dumps(list(p.TREINAMENTO_ESPECIAL)),))]),
+            _campo("com_nivel", "Usar a regra de nível separado do NEX", "marcar", inteiro=True)],
         "editar": {"campos": campos, "respostas": _respostas_de_editar(personagem, campos)},
         "recursos": [{"codigo": r, "nome": RECURSOS[r], "atual": personagem[p.COLUNA_ATUAL[r]], "maximo": max(total(conta), 0),
                       "conta": _motivos(conta)} for r, conta in ficha["maximos"].items()],
@@ -376,7 +395,7 @@ def ver(conexao: sqlite3.Connection, personagem_id: int, condicoes=()) -> dict:
 def _sem_numeros(aviso: str, ficha: dict) -> str:
     """O número da linha não diz nada na tela. No lugar dele, o NEX, quando ele tem o mesmo poder mais de uma vez."""
     repetidos = Counter(poder["nome"] for poder in ficha["poderes"])
-    quando = {f"{poder['nome']} [{poder['id']}]": f" (NEX {poder['no_nex']}%)" for poder in ficha["poderes"]
+    quando = {f"{poder['nome']} [{poder['id']}]": f" ({_momento(ficha['personagem'], poder['no_nex'], poder['como_recebeu'] == 'exposição')})" for poder in ficha["poderes"]
               if repetidos[poder["nome"]] > 1 and poder["no_nex"]}
     return re.sub(r"^(.+?) \[\d+\]", lambda achado: achado[1] + quando.get(achado[0], ""), aviso)
 
@@ -406,7 +425,7 @@ def criar(conexao: sqlite3.Connection, respostas: dict) -> int:
     r = _conferidas(_campos_de_criar(conexao), respostas)
     com_nivel = r.get("com_nivel")
     return p.criar(conexao, r["nome"], int(r["origem"]), int(r["classe"]), {a: r[a] for a in f.ATRIBUTOS}, jogador=r.get("jogador"),
-                   nex=int(r["nex"]) if "nex" in r else None, nivel=int(r["nivel"]) if com_nivel else None,
+                   nex=int(r["nex_exposto"] if com_nivel else r["nex"]) if "nex" in r or com_nivel else None, nivel=int(r["nivel"]) if com_nivel else None,
                    estagio=int(r["estagio"]) if "estagio" in r else None, sem_sanidade=bool(r.get("sem_sanidade")), patente=int(r["patente"]))
 
 
@@ -415,6 +434,9 @@ def _editar(conexao, i, d):
     certas = _conferidas(campos, d["respostas"])
     numeros = ("nex", "nivel", "estagio", "trilha", "patente")
     novos = {c["nome"]: bool(certas.get(c["nome"])) * 1 if c["tipo"] == "marcar" else certas.get(c["nome"]) for c in campos}
+    if "nex_exposto" in novos:
+        exposto = novos.pop("nex_exposto")
+        novos["nex"] = novos["nex"] if novos["nivel"] is None else exposto
     p.mudar(conexao, i, **{campo: int(valor) if campo in numeros and valor is not None else valor for campo, valor in novos.items()})
 
 
@@ -428,6 +450,14 @@ def _subir(conexao, i, d):
     novos = [x["nome"] for x in p.poderes_ativos(conexao, p.ler_personagem(conexao, i)) if x["id"] not in antes]
     ganhos = [f"{RECURSOS[r]} +{maximo - maximos[r]}" for r, maximo in p._maximos(conexao, i).items() if maximo > maximos[r]]
     return f"Chegou a {nome}. " + (f"Ganhou: {', '.join(novos + ganhos)}." if novos or ganhos else "")
+
+
+def _virar_agente(conexao, i, d):
+    if not d.get("classe"):
+        raise ValueError("falta escolher a classe")
+    p.virar_agente(conexao, i, int(d["classe"]), com_nivel=bool(d.get("com_nivel")))
+    personagem = p.ler_personagem(conexao, i)
+    return f"Agora é {personagem['classe']}, {_progresso(personagem)}. Guardou tudo o que tinha de Sobrevivente."
 
 
 def _quanto(quanto: int, recurso: str) -> str:
@@ -466,6 +496,13 @@ def _conjurar(conexao, i, d):
         p.ativar_ritual(conexao, i, d["ritual_id"], d["forma"], d.get("opcao") or None, item=d.get("item"), elemento=d.get("elemento") or None,
                         modificacoes=[(m["id"], m.get("escolha")) for m in d.get("modificacoes") or []])
     return recado
+
+
+def _aprender(conexao, i, d):
+    p.aprender_ritual(conexao, i, d["ritual_id"], d.get("pelo_poder"), elemento=d.get("elemento") or None, no_nex=d.get("no_nex"))
+    if p.ler_personagem(conexao, i)["nivel"] is not None:
+        nome, circulo = conexao.execute("SELECT nome, circulo FROM rituais WHERE id = ?", (d["ritual_id"],)).fetchone()
+        return f"{nome}: pela regra de nível, aprender soma {circulo} ao NEX. Mude em Editar, se ainda não contou."
 
 
 def _treinar(conexao, i, d):
@@ -515,8 +552,8 @@ FAZ = {
     "pericia": lambda c, i, d: p.mudar_pericia(c, i, d["pericia_id"], atributo=d.get("atributo"), profissao=d.get("profissao")),
     "ligar_ajuste": lambda c, i, d: p.ligar_ajuste(c, d["id"], d["ligado"]),
     "tirar_ajuste": lambda c, i, d: p.tirar_ajuste(c, d["id"]),
-    "aprender": lambda c, i, d: p.aprender_ritual(c, i, d["ritual_id"], d.get("pelo_poder"), elemento=d.get("elemento") or None,
-                                                  no_nex=d.get("no_nex")) and None,
+    "aprender": _aprender,
+    "virar_agente": _virar_agente,
     "esquecer": lambda c, i, d: p.esquecer_ritual(c, d["linha"]),
     "encerrar": lambda c, i, d: p.encerrar_ritual(c, d["id"]),
     "largar": lambda c, i, d: p.largar_item(c, d["linha"], d.get("quantidade")),

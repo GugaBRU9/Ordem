@@ -125,6 +125,7 @@ O número entre colchetes é o ID da linha em `personagem_poderes`. É ele que `
 |---|---|
 | `criar` | cria o personagem com tudo o que é automático e os valores atuais cheios |
 | `mudar` | muda NEX, nível, estágio, trilha, afinidade ou o modo sem Sanidade |
+| `virar_agente` | o Sobrevivente vira Combatente, Especialista ou Ocultista e guarda o que já tinha |
 | `dar_poder`, `tirar_poder` | poder escolhido, presente do mestre ou o que veio de outro poder |
 | `escolher` | responde o que o poder pergunta, ou troca a resposta |
 | `treinar`, `tirar_treino` | treino de classe, de grau, por Intelecto ou do mestre |
@@ -146,6 +147,8 @@ Cada função é tudo ou nada: se algo for inválido, dá erro e a ficha fica co
 - **Presença ou outro atributo nos PE:** quem pode trocar, como em Racionalidade Inflexível, usa o maior.
 - **Sem Sanidade:** os bônus de PE valem para os PD, e os de Sanidade são ignorados.
 - **Regra de nível:** classe, trilha, origem e ajustes seguem o nível. Poderes paranormais e alterações seguem o NEX, e Transcender deixa de tirar Sanidade.
+- **Sobrevivente que virou agente:** o estágio em que parou fica guardado. PV, PE e Sanidade somam o que ele tinha, o bônus da troca e os aumentos da classe nova, sem o valor inicial dela. O livro não diz os PD da troca.
+- **NEX com a regra de nível:** sobe de 1 em 1. Em NEX 18%, os poderes paranormais contam como em 15%.
 - **Menos de 1 dado:** rola um a mais para cada ponto que falta e fica com o pior, como no Sobrevivendo ao Horror.
 - **Situações:** o que só vale às vezes aparece como lembrete e não entra no total. Machucado é visto sozinho. As outras o jogador liga: `calcular(conexao, 1, {"cena_de_acao"})`. Hoje são `cena_de_acao`, `etapa_ritualistica` e `protecao_pesada`.
 
@@ -155,6 +158,5 @@ Cada função é tudo ou nada: se algo for inválido, dá erro e a ficha fica co
 - **Conjurar:** a tela gasta os PE, mas não faz o teste de Ocultismo (DT 20 + custo), não tira a Sanidade e não cobra 1 PE por rodada dos sustentados.
 - **PV temporários:** aparecem no ritual ativo, mas não há onde contar quantos sobraram.
 - **Usos:** a tela gasta os PE do que se ativa, mas só aplica o efeito nos ataques, e os usos por cena não são contados.
-- **Sobrevivente que vira agente:** os bônus dessa troca ainda não são calculados.
 - **Evolução por patentes:** a regra opcional não está no banco.
 - **Fora deste computador:** a tela ([tela.py](../tela.py)) só abre na máquina em que está rodando.

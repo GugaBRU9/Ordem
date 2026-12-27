@@ -10,15 +10,17 @@ from collections import Counter, defaultdict
 from banco import linhas
 from contas import numero, total
 from ataques import COM_A_ARMA
-from ficha import (ATRIBUTOS, CATEGORIAS, GRAUS, PELA_EXPOSICAO, calcular, efeitos_ativos, nome_da_categoria,
-                   poderes_ativos, somar_atributos)
+from ficha import (ATRIBUTOS, CATEGORIAS, GRAUS, PELA_EXPOSICAO, SOBREVIVENTE, calcular, efeitos_ativos, nome_da_categoria,
+                   poderes_ativos, somar_atributos, virou_agente)
 from inventario import OPOSTOS, cabe
 
 NEX_DOS_GRAUS = (35, 70)
+PERICIAS_DO_TREINAMENTO = {1: 0, 2: 6, 3: 2}  # à escolha, para o Sobrevivente que vira agente de cada classe
 NEX_DOS_CIRCULOS = {2: 25, 3: 55, 4: 85}  # Escolhido pelo Outro Lado
 NEX_DE_APRENDER_RITUAL = {2: 45, 3: 75}
 NEX_DA_AFINIDADE = 50
 RITUAL_PREDILETO = 146
+AUMENTO_DO_SOBREVIVENTE = 166
 AGENTE_ESPECIAL = 3
 AMALDICOAR_TECNOLOGIA = 4
 MODIFICACOES_DO_RITUAL = {"básica": 1, "discente": 2, "verdadeira": 3}
@@ -80,13 +82,20 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
             avisos.append(f"sobra {o_que} ({feitas - devidas})")
 
     # Atributos
-    pontos = conexao.execute("SELECT pontos_de_atributo FROM classes WHERE id = ?", (p["classe_id"],)).fetchone()[0]
+    pontos = conexao.execute("SELECT pontos_de_atributo FROM classes WHERE id = ?",
+                             (SOBREVIVENTE if virou_agente(p) else p["classe_id"],)).fetchone()[0]
     iniciais = {atributo: p[f"{atributo.lower()}_inicial"] for atributo in ATRIBUTOS}
-    if sum(iniciais.values()) != 5 + pontos:
-        avisos.append(Aviso(f"atributos iniciais somam {sum(iniciais.values())}, e a classe dá {5 + pontos}", "editar"))
+    if (soma := sum(iniciais.values())) != 5 + pontos:
+        texto = f"atributos iniciais somam {soma}, e {'o Sobrevivente' if virou_agente(p) else 'a classe'} dá {5 + pontos}"
+        avisos.append(Aviso(texto, "editar") if soma < 5 + pontos else texto)
     avisos += [f"{atributo} inicial {valor} passa de 3" for atributo, valor in iniciais.items() if valor > 3]
     maximo = 3 if p["progride_por"] == "estágio" else 5
     avisos += [f"{atributo} {valor} passa de {maximo}" for atributo, valor in permanentes.items() if valor > maximo]
+    # O aumento do 3º estágio só vai até 3, e isso continua valendo para quem já virou agente.
+    aumentados = [poder["escolhas"].get("atributo") for poder in poderes if poder["poder_id"] == AUMENTO_DO_SOBREVIVENTE]
+    if virou_agente(p):
+        avisos += [f"o aumento do 3º estágio não leva {atributo} além de 3" for atributo in aumentados
+                   if atributo and iniciais[atributo] >= 3]
 
     # Trilha e afinidade
     por_estagio = p["progride_por"] == "estágio"
@@ -105,8 +114,8 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
         avisos.append(Aviso("falta escolher o elemento de afinidade", "elemento"))
     if p["afinidade"] and p["nex"] < NEX_DA_AFINIDADE:
         avisos.append("a afinidade só vem a partir de NEX 50%")
-    if p["estagio"] and not por_estagio:
-        avisos.append("os bônus de Sobrevivente que virou agente ainda não são calculados")
+    if virou_agente(p) and p["sem_sanidade"]:
+        avisos.append("o livro não diz quantos PD o Sobrevivente ganha ao virar agente: o mestre dá em um ajuste")
 
     # Vagas de poder da classe
     vagas = [momento for (momento,) in conexao.execute("""
@@ -120,6 +129,8 @@ def conferir(conexao: sqlite3.Connection, personagem_id: int) -> list[str]:
     motivos = Counter(treino["motivo"] for treino in ficha["treinos"])
     escolher, por_grau = conexao.execute("SELECT pericias_a_escolher, pericias_por_grau FROM classes WHERE id = ?",
                                          (p["classe_id"],)).fetchone()
+    if virou_agente(p):  # 1 de Sobrevivente, mais as livres do treinamento especial
+        escolher = 1 + PERICIAS_DO_TREINAMENTO[p["classe_id"]]
     fixas = conexao.execute("SELECT count(*) FROM classe_pericias WHERE classe_id = ?", (p["classe_id"],)).fetchone()[0]
     treinadas_pela_classe = {t["pericia_id"] for t in ficha["treinos"] if t["motivo"] == "classe"}
     # "Uma ou outra" vem antes das livres e não conta nelas: senão, daria para gastar tudo nas livres.

@@ -43,22 +43,33 @@ CONDICOES = ("cena_de_acao", "etapa_ritualistica", "protecao_pesada")
 DOS_ITENS = (*CONDICOES_DO_ATAQUE, "item_escolhido", "equipamento_geral")
 CREDITOS = ("baixo", "médio", "alto", "ilimitado")
 CATEGORIAS = ("0", "I", "II", "III", "IV")
+SOBREVIVENTE = 5
+# O Sobrevivente que vira Combatente (1), Especialista (2) ou Ocultista (3) soma isto ao que já tinha, em vez do inicial da classe.
+TREINAMENTO_ESPECIAL = {1: {"pv": 8}, 2: {"pv": 4, "pe": 1, "san": 4}, 3: {"pe": 2, "san": 8}}
+# Classe: o poder de trilha que ele perde ao virar agente, e o que passa a custar 1 PE a menos no lugar.
+# Pancada Forte por Ataque Especial, e Entendido por Perito.
+PERDE_AO_VIRAR = {1: (295, 157), 2: (297, 159)}
+
+
+def virou_agente(personagem: dict) -> bool:
+    """Era Sobrevivente: o estágio em que parou continua guardado."""
+    return personagem["estagio"] is not None and personagem["progride_por"] == "NEX"
 
 
 def ler_personagem(conexao: sqlite3.Connection, personagem_id: int) -> dict:
     """A linha do personagem, com a classe e os graus de progressão.
 
-    degrau_nex vai de 0 a 20 e segue o NEX. degrau é o que vale para classe, trilha e
+    degrau_nex vai de 0 a 20 e segue o NEX: em NEX 18% é 3, o de NEX 15% (nex_do_degrau). degrau é o que vale para classe, trilha e
     origem: o nível, se a regra de nível está ligada, ou o do NEX.
     """
     achados = linhas(conexao, """
         SELECT p.*, o.nome AS origem, c.nome AS classe, t.nome AS trilha, t.classe_id AS classe_da_trilha, t.sofre_alteracoes,
                c.progride_por, c.pv_inicial, c.pv_ao_subir, c.pe_inicial, c.pe_ao_subir, c.san_inicial,
                c.san_ao_subir, c.pd_inicial, c.pd_ao_subir, c.soma_atributo_ao_subir,
-               n.nivel AS degrau_nex, coalesce(p.nivel, n.nivel) AS degrau,
+               n.nivel AS degrau_nex, n.nex AS nex_do_degrau, coalesce(p.nivel, n.nivel) AS degrau,
                coalesce((SELECT nex FROM niveis WHERE nivel = p.nivel), p.nex) AS nex_da_classe
         FROM personagens p JOIN origens o ON o.id = p.origem_id JOIN classes c ON c.id = p.classe_id
-        LEFT JOIN trilhas t ON t.id = p.trilha_id JOIN niveis n ON n.nex = p.nex
+        LEFT JOIN trilhas t ON t.id = p.trilha_id JOIN niveis n ON n.nex = (SELECT max(nex) FROM niveis WHERE nex <= p.nex)
         WHERE p.id = ?""", personagem_id)
     if not achados:
         raise ValueError(f"não existe personagem com id {personagem_id}")
@@ -92,6 +103,10 @@ def poderes_ativos(conexao: sqlite3.Connection, personagem: dict) -> list[dict]:
         escolhas[e["personagem_poder_id"]][e["escolha"]] = next(
             e[campo] for campo in ("pericia_id", "atributo", "elemento", "ritual_id", "texto") if e[campo] is not None)
     ativos = [poder | {"escolhas": escolhas[poder["id"]]} for poder in todos if vale(poder)]
+    if virou_agente(personagem) and personagem["classe_id"] in PERDE_AO_VIRAR:
+        perdido, barateado = PERDE_AO_VIRAR[personagem["classe_id"]]
+        if any(poder["poder_id"] == perdido for poder in ativos):
+            ativos = [poder | {"desconto": int(poder["poder_id"] == barateado)} for poder in ativos if poder["poder_id"] != perdido]
     # A segunda vez, pela afinidade, melhora a primeira: usa as mesmas escolhas.
     primeira = {poder["poder_id"]: poder for poder in reversed(ativos) if not poder["pela_afinidade"]}
     for poder in ativos:
@@ -164,7 +179,8 @@ def usos_dos_poderes(conexao: sqlite3.Connection, personagem: dict, poderes: lis
         do_uso[efeito["uso_id"]].append(efeito)
     usos = linhas(conexao, """SELECT u.*, p.nome AS poder FROM poder_usos u JOIN poderes p ON p.id = u.poder_id
                               WHERE u.poder_id IN (SELECT value FROM json_each(?)) ORDER BY u.id""", json.dumps(list(tidos)))
-    return [uso | {"efeitos": do_uso[uso["id"]]} for uso in usos
+    return [uso | {"efeitos": do_uso[uso["id"]], "custo_pe": uso["custo_pe"] and uso["custo_pe"] - tidos[uso["poder_id"]].get("desconto", 0)}
+            for uso in usos
             if (uso["a_partir_do_nex"] or 0) <= personagem["nex" if tidos[uso["poder_id"]]["tipo"] in PELA_EXPOSICAO else "nex_da_classe"]
             and uso["elemento_da_afinidade"] in (None, personagem["elemento_de_afinidade"])]
 
@@ -500,9 +516,17 @@ def _calcular(conexao: sqlite3.Connection, personagem_id: int, condicoes=()) -> 
     passos = {"NEX": max(personagem["degrau"] - 1, 0), "estágio": (personagem["estagio"] or 1) - 1,
               "não progride": 0}[personagem["progride_por"]]
 
+    antes = None
+    if virou_agente(personagem):
+        antes = linhas(conexao, "SELECT * FROM classes WHERE id = ?", SOBREVIVENTE)[0]
+        bonus = TREINAMENTO_ESPECIAL.get(personagem["classe_id"], {})
+
     def da_classe(recurso, atributo=None):
         soma = (atributos if recurso == "pv" else permanentes)[atributo] if atributo else 0
         ao_subir = (personagem[f"{recurso}_ao_subir"] or 0) + (soma if personagem["soma_atributo_ao_subir"] else 0)
+        if antes:
+            de_antes = antes[f"{recurso}_inicial"] + soma + (personagem["estagio"] - 1) * antes[f"{recurso}_ao_subir"]
+            return [(antes["nome"], de_antes), ("treinamento especial", bonus.get(recurso, 0)), (personagem["classe"], passos * ao_subir)]
         return [(personagem["classe"], (personagem[f"{recurso}_inicial"] or 0) + soma + passos * ao_subir)]
 
     # Quem pode trocar Presença por outro atributo nos PE usa o maior.
@@ -513,9 +537,8 @@ def _calcular(conexao: sqlite3.Connection, personagem_id: int, condicoes=()) -> 
         maximos["pd"] = montar("pe_max", da_classe("pd", atributo_dos_pe))
     else:
         maximos["pe"] = montar("pe_max", da_classe("pe", atributo_dos_pe))
-        inicial = montar("san_inicial", [(personagem["classe"], personagem["san_inicial"])])
-        ganho = passos * (personagem["san_ao_subir"] or 0)
-        base = [(personagem["classe"], personagem["san_inicial"] + ganho), *inicial[1:]]
+        inicial = montar("san_inicial", [(personagem["classe"], (antes or personagem)["san_inicial"])])
+        base = [*da_classe("san"), *inicial[1:]]
         if personagem["nivel"] is None:
             sem_ganho = {e["recebido"]["no_nex"] for e in efeitos if e["codigo"] == "san_degrau"}
             if sem_ganho:

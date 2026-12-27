@@ -150,7 +150,7 @@ function desenharInicio() {
   $("principal").replaceChildren(el("div", {className: "cabeca"}, el("h1", {textContent: "Personagens"}), botao("Criar personagem", () => { location.hash = "criar"; }, "principal")),
     personagens.length ? el("div", {className: "cartoes"}, ...personagens.map(p => el("a", {className: "cartao", href: `#p${p.id}`}, el("b", {textContent: p.nome}),
       el("span", {textContent: [p.classe + (p.trilha ? `, ${p.trilha}` : ""), p.origem].join(" · ")}),
-      el("span", {className: "fraco", textContent: [p.estagio ? `${p.estagio}º estágio` : p.nivel !== null ? `nível ${p.nivel}, NEX ${p.nex}%` : `NEX ${p.nex}%`, p.jogador].filter(Boolean).join(" · ")}))))
+      el("span", {className: "fraco", textContent: [p.classe === "Sobrevivente" ? `${p.estagio}º estágio` : p.nivel !== null ? `nível ${p.nivel}, NEX ${p.nex}%` : `NEX ${p.nex}%`, p.jogador].filter(Boolean).join(" · ")}))))
       : fraco("Nenhum personagem ainda. Ao criar, você diz a classe, a origem e os atributos. O resto a ficha vai pedindo."));
 }
 
@@ -180,6 +180,8 @@ function desenharCriacao() {
 }
 
 // Escolhas que a ficha pede
+// Com a regra de nível, o que vem da classe conta pelo nível.
+const momento = nex => ficha.com_nivel ? `nível ${nex === 99 ? 20 : nex / 5}` : `NEX ${nex}%`;
 const pericia = id => ficha.pericias.find(p => p.id === id);
 function escolherPericia(titulo, ajuda, escolher, {so = null, sugerir = null, rotulo = null} = {}) {
   escolherUm({titulo, ajuda, so: rotulo, escolher: i => escolher(i.id), itens: ficha.pericias.filter(p => !so || so.includes(p.id)).map(p => ({
@@ -243,10 +245,10 @@ function resolver({texto, fazer: f}) {
   if (f.abrir === "trilha") return escolherTrilha();
   if (f.abrir === "elemento") return perguntar({titulo: "Elemento de afinidade", ajuda, campos: [{nome: "elemento", rotulo: "Elemento", tipo: "lista", opcoes: cat.elementos}],
     enviar: r => r.elemento ? fazer("elemento", r) : "Falta escolher."});
-  if (f.abrir === "poder") return escolherPoder(f.vem_de ? "Escolher o poder que ele dá" : `Poder de classe${f.no_nex ? `, NEX ${f.no_nex}%` : ""}`, ajuda, f.vem_de ? {como: "outro poder", vem_de: f.vem_de} : {como: f.como, no_nex: f.no_nex});
+  if (f.abrir === "poder") return escolherPoder(f.vem_de ? "Escolher o poder que ele dá" : `Poder de classe${f.no_nex ? `, ${momento(f.no_nex)}` : ""}`, ajuda, f.vem_de ? {como: "outro poder", vem_de: f.vem_de} : {como: f.como, no_nex: f.no_nex});
   if (f.abrir === "treino") {
     const [titulo, sugerir] = TREINOS[f.motivo];
-    return escolherPericia(f.no_nex ? `${titulo}, NEX ${f.no_nex}%` : titulo, f.regra ? `${ajuda} A origem diz: ${f.regra}.` : ajuda,
+    return escolherPericia(f.no_nex ? `${titulo}, ${momento(f.no_nex)}` : titulo, f.regra ? `${ajuda} A origem diz: ${f.regra}.` : ajuda,
       seguir(id => fazer("treinar", {pericia_id: id, motivo: f.motivo, no_nex: f.no_nex})), {so: f.so, sugerir, rotulo: f.motivo === "grau de treinamento" ? "Só as que podem subir" : "Só as que ele ainda não treinou"});
   }
   if (f.abrir === "profissao") return mudarProfissao();
@@ -254,7 +256,7 @@ function resolver({texto, fazer: f}) {
   if (f.abrir === "item") return editarItem(ficha.itens.lista.find(i => i.linha === f.linha));
   if (f.abrir === "ritual") {
     const filtro = {circulo: f.circulo, rotulo: `Só até o ${f.circulo}º círculo`};
-    return escolherRitual(f.no_nex ? `Escolher ritual, NEX ${f.no_nex}%` : "Escolher ritual", ajuda, async r => {
+    return escolherRitual(f.no_nex ? `Escolher ritual, ${momento(f.no_nex)}` : "Escolher ritual", ajuda, async r => {
       if (r.elemento !== "à escolha") return seguir(d => fazer("aprender", d))({ritual_id: r.id, pelo_poder: f.pelo_poder, no_nex: f.no_nex});
       perguntar({titulo: r.nome, campos: [{nome: "elemento", rotulo: "Elemento", tipo: "lista", opcoes: cat.elementos}], botao: "Aprender",
         enviar: seguir(x => fazer("aprender", {ritual_id: r.id, elemento: x.elemento, pelo_poder: f.pelo_poder, no_nex: f.no_nex}))});
@@ -266,6 +268,8 @@ function escolherTrilha() {
   escolherUm({titulo: "Escolher trilha", escolher: t => fazer("trilha", {trilha_id: t.id}), itens: cat.trilhas.filter(t => t.classe_id === null || t.classe_id === ficha.classe_id).map(t => ({
     id: t.id, nome: t.nome, texto: [t.descricao, t.regra_especial, ...t.poderes].filter(Boolean).join("\n"), nova: daMesa(t.id)}))});
 }
+const virarAgente = () => perguntar({titulo: "Virar agente", ajuda: "O treinamento especial da Ordem. Ele guarda tudo o que tem de Sobrevivente, soma o que a classe dá na troca e não sobe mais de estágio. Não tem volta.",
+  campos: ficha.virar_agente, botao: "Virar agente", enviar: r => fazer("virar_agente", r)});
 const mudarProfissao = () => perguntar({titulo: "Profissão", campos: [{nome: "profissao", rotulo: "Qual profissão", tipo: "texto"}], valores: {profissao: ficha.pericias.find(p => p.nome === "Profissão").profissao ?? ""},
   enviar: r => r.profissao.trim() ? fazer("pericia", {pericia_id: ficha.pericias.find(p => p.nome === "Profissão").id, profissao: r.profissao.trim()}) : "Falta escrever a profissão."});
 function editar() {
@@ -306,7 +310,7 @@ function desenharFicha() {
 }
 const cabeca = () => el("div", {className: "cabeca"}, el("div", {}, el("h1", {textContent: ficha.nome}),
   el("p", {className: "fraco", textContent: [ficha.classe + (ficha.trilha ? `, ${ficha.trilha}` : ""), ficha.origem, ficha.progresso, ficha.jogador].filter(Boolean).join(" · ")})),
-  el("div", {className: "botoes"}, ficha.proximo ? botao(`Subir para ${ficha.proximo}`, () => agir("subir")) : null, botao("Editar", editar), botao("Encher tudo", () => agir("encher"))));
+  el("div", {className: "botoes"}, ficha.proximo ? botao(`Subir para ${ficha.proximo}`, () => agir("subir")) : null, ficha.virar_agente ? botao("Virar agente", virarAgente) : null, botao("Editar", editar), botao("Encher tudo", () => agir("encher"))));
 
 function pendencias() {
   const faltam = ficha.avisos.filter(a => a.fazer), regras = ficha.avisos.filter(a => !a.fazer), saida = [];

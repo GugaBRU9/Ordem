@@ -16,11 +16,13 @@ from contextlib import contextmanager
 
 from banco import inserir, linhas
 from contas import total
-from ficha import ATRIBUTOS, PELA_EXPOSICAO, TRANSCENDER, calcular, ler_personagem, poderes_ativos
+from ficha import ATRIBUTOS, PELA_EXPOSICAO, TRANSCENDER, TREINAMENTO_ESPECIAL, calcular, ler_personagem, poderes_ativos
 from inventario import ler_itens, poderes_dos_itens, serve_na_arma
 
 # Aprender Ritual e Iniciado. Os outros poderes dizem que os rituais deles não contam no limite.
+# O de Iniciado também não, para o ocultista: ele se soma aos de Escolhido pelo Outro Lado.
 CONTAM_NO_LIMITE = (168, 299)
+INICIADO, OCULTISTA = 299, 3
 COLUNA_ATUAL = {"pv": "pv_atuais", "pe": "pe_atuais", "san": "san_atual", "pd": "pd_atuais"}
 
 
@@ -129,6 +131,14 @@ def _dar_armas_do_corpo(conexao, personagem_id: int) -> None:
                                               "em_uso": 1 - devidos[item_id]["precisa_criar"]})
 
 
+def _nex_certo(nex: int, nivel: int | None) -> None:
+    """Com a regra de nível, o NEX sobe de 1 em 1 pela exposição. Sem ela, segue os aumentos da classe."""
+    if not 0 <= nex <= 99:
+        raise ValueError("o NEX vai de 0% a 99%")
+    if nivel is None and nex % 5 and nex != 99:
+        raise ValueError(f"NEX {nex}% só existe com a regra de nível: sem ela, o NEX sobe de 5 em 5")
+
+
 def criar(conexao: sqlite3.Connection, nome: str, origem: str | int, classe: str | int, atributos: dict[str, int], *,
           nex: int | None = None, nivel: int | None = None, estagio: int | None = None, trilha: str | int | None = None,
           elemento: str | None = None, sem_sanidade: bool = False, jogador: str | None = None,
@@ -145,6 +155,7 @@ def criar(conexao: sqlite3.Connection, nome: str, origem: str | int, classe: str
         nex = (5 if nivel is None else 0) if nex is None else nex
         if estagio is not None or (nivel is None and nex < 5) or nivel == 0:
             raise ValueError("esta classe começa em NEX 5% (ou nível 1) e não tem estágio")
+        _nex_certo(nex, nivel)
     else:
         if nex or nivel or (estagio is not None and progride_por != "estágio"):
             raise ValueError("Mundano e Sobrevivente ficam em NEX 0%, e só o Sobrevivente tem estágio")
@@ -168,10 +179,8 @@ def criar(conexao: sqlite3.Connection, nome: str, origem: str | int, classe: str
                         (personagem_id, origem_id))
         inicio = min(ler_personagem(conexao, personagem_id)["nex_da_classe"], 5)
         conexao.execute("""INSERT INTO personagem_treinos (personagem_id, pericia_id, motivo, no_nex)
-                           SELECT ?1, pericia_id, 'origem', ?2 FROM origem_pericias WHERE origem_id = ?3
-                           UNION ALL
-                           SELECT ?1, pericia_id, 'classe', ?2 FROM classe_pericias
-                           WHERE classe_id = ?4 AND ou_pericia_id IS NULL""", (personagem_id, inicio, origem_id, classe_id))
+                           SELECT ?, pericia_id, 'origem', ? FROM origem_pericias WHERE origem_id = ?""", (personagem_id, inicio, origem_id))
+        _treinar_na_classe(conexao, personagem_id, classe_id, inicio)
         _dar_automaticos(conexao, personagem_id)
         _dar_armas_do_corpo(conexao, personagem_id)
         encher(conexao, personagem_id)
@@ -181,6 +190,32 @@ def criar(conexao: sqlite3.Connection, nome: str, origem: str | int, classe: str
         raise
     conexao.execute("RELEASE criacao")
     return personagem_id
+
+
+def _treinar_na_classe(conexao, personagem_id: int, classe_id: int, no_nex: int) -> None:
+    """As perícias que a classe dá sem escolha."""
+    conexao.execute("""INSERT INTO personagem_treinos (personagem_id, pericia_id, motivo, no_nex)
+                       SELECT ?, pericia_id, 'classe', ? FROM classe_pericias
+                       WHERE classe_id = ? AND ou_pericia_id IS NULL""", (personagem_id, no_nex, classe_id))
+
+
+def virar_agente(conexao: sqlite3.Connection, personagem_id: int, classe: str | int, *, com_nivel: bool = False) -> None:
+    """O treinamento especial: o Sobrevivente passa a ser um agente de NEX 5%, ou de nível 1 na regra de nível.
+
+    Ele guarda o que já tinha e o estágio em que parou, e soma o que a classe dá na troca.
+    """
+    classe_id = _id(conexao, "classes", classe)
+    if ler_personagem(conexao, personagem_id)["progride_por"] != "estágio":
+        raise ValueError("só o Sobrevivente vira agente")
+    if classe_id not in TREINAMENTO_ESPECIAL:
+        raise ValueError("ele só pode virar Combatente, Especialista ou Ocultista")
+    with _mudanca(conexao, personagem_id):
+        conexao.execute("UPDATE personagens SET classe_id = ?, trilha_id = NULL, nex = ?, nivel = ? WHERE id = ?",
+                        (classe_id, 0 if com_nivel else 5, 1 if com_nivel else None, personagem_id))
+        _treinar_na_classe(conexao, personagem_id, classe_id, 5)
+        if classe_id == OCULTISTA:
+            conexao.execute("""UPDATE personagem_rituais SET conta_no_limite = 0 WHERE personagem_id = ? AND personagem_poder_id IN
+                               (SELECT id FROM personagem_poderes WHERE poder_id = ?)""", (personagem_id, INICIADO))
 
 
 def apagar(conexao: sqlite3.Connection, personagem_id: int) -> None:
@@ -239,6 +274,7 @@ def mudar(conexao: sqlite3.Connection, personagem_id: int, **campos) -> None:
         nex, nivel = campos.get("nex", personagem["nex"]), campos.get("nivel", personagem["nivel"])
         if (nivel is None and nex < 5) or nivel == 0:
             raise ValueError("esta classe precisa de pelo menos NEX 5% ou nível 1")
+        _nex_certo(nex, nivel)
     elif campos.get("nex") or campos.get("nivel"):
         raise ValueError("Mundano e Sobrevivente ficam em NEX 0%")
     if campos.get("afinidade", personagem["afinidade"]) and not campos.get("elemento_de_afinidade", personagem["elemento_de_afinidade"]):
@@ -279,7 +315,7 @@ def dar_poder(conexao: sqlite3.Connection, personagem_id: int, poder_id: int, *,
         if personagem["progride_por"] == "estágio" and no_nex is None:
             linha["no_estagio"] = personagem["estagio"]
         else:
-            linha["no_nex"] = no_nex if no_nex is not None else personagem["nex" if como == "exposição" else "nex_da_classe"]
+            linha["no_nex"] = no_nex if no_nex is not None else personagem["nex_do_degrau" if como == "exposição" else "nex_da_classe"]
     with _mudanca(conexao, personagem_id):
         return inserir(conexao, "personagem_poderes", linha)
 
@@ -399,9 +435,9 @@ def aprender_ritual(conexao: sqlite3.Connection, personagem_id: int, ritual: str
             raise ValueError(f"este personagem não tem o poder de linha {pelo_poder}")
         da_exposicao, poder_id = poder[0]["tipo"] in PELA_EXPOSICAO, poder[0]["poder_id"]
     if no_nex is None:
-        no_nex = personagem["nex" if da_exposicao else "nex_da_classe"]
+        no_nex = personagem["nex_do_degrau" if da_exposicao else "nex_da_classe"]
     if conta_no_limite is None:
-        conta_no_limite = poder_id in CONTAM_NO_LIMITE
+        conta_no_limite = poder_id in CONTAM_NO_LIMITE and (poder_id, personagem["classe_id"]) != (INICIADO, OCULTISTA)
     return inserir(conexao, "personagem_rituais", {
         "personagem_id": personagem_id, "ritual_id": ritual_id, "elemento": elemento, "personagem_poder_id": pelo_poder,
         "no_nex": no_nex, "conta_no_limite": int(conta_no_limite)})

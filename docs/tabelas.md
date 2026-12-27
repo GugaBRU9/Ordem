@@ -160,7 +160,7 @@ A conversão entre nível e NEX, para a regra opcional de nível e NEX separados
 | ganhos da classe e da trilha | poderes paranormais |
 | pré-requisitos e efeitos de origem e classe | alterações |
 
-**Ligações:** todo NEX de ganho ou de requisito precisa existir aqui, então NEX 12% é recusado.
+**Ligações:** todo NEX de ganho ou de requisito precisa existir aqui, então NEX 12% é recusado neles. O NEX do personagem é outra coisa: com a regra de nível ele sobe de 1 em 1 e pode ser 12% ou 18%, e vale o último degrau alcançado.
 
 ## classes
 
@@ -892,9 +892,9 @@ Uma linha por personagem. Os máximos de PV, PE, Sanidade e PD não ficam aqui: 
 | origem_id | INTEGER | não | – | ID de `origens` | a origem |
 | classe_id | INTEGER | não | – | ID de `classes` | a classe |
 | trilha_id | INTEGER | sim | – | ID de `trilhas`, da mesma classe | a trilha |
-| nex | INTEGER | não | – | um NEX de `niveis` | o NEX; 0 para Mundano e Sobrevivente |
+| nex | INTEGER | não | – | 0 a 99; sem `nivel`, só de 5 em 5 ou 99 | o NEX; 0 para Mundano e Sobrevivente |
 | nivel | INTEGER | sim | – | um nível de `niveis` | só com a regra de nível; vazio, o NEX vale para tudo |
-| estagio | INTEGER | sim | – | 1 a 5 | o estágio do Sobrevivente |
+| estagio | INTEGER | sim | – | 1 a 5 | o estágio do Sobrevivente; fica guardado se ele vira agente |
 | agi_inicial | INTEGER | não | – | 0 a 5 | Agilidade na criação |
 | for_inicial | INTEGER | não | – | 0 a 5 | Força na criação |
 | int_inicial | INTEGER | não | – | 0 a 5 | Intelecto na criação |
