@@ -83,7 +83,7 @@ def _uso(do_poder: bool) -> list[dict]:
     return [
         _sim("uso", "Tem um uso ativo (gasta PE ou ação)", inteiro=True),
         _campo("custo_pe", "Custo em PE", "numero", minimo=0, se=se, ajuda="Vazio: sem custo." if not do_poder else "Vazio: varia, veja o texto."),
-        _campo("acao", "Ação", "lista", [["", "nenhuma"], *ACOES], se=se),
+        _campo("acao", "Ação", "lista", [["", "nenhuma"], *ACOES, *(["interlúdio"] * do_poder)], se=se),
         _campo("duracao", "Duração", "lista", [["", "instantâneo"], "teste", "turno", "rodada", "cena", *(["sustentada"] * do_poder)], se=se),
         _campo("uma_vez_por", "Uma vez por", "lista",
                [["", "sem limite"], "turno", "rodada", "cena", "interlúdio", "dia", "missão", "sessão"], se=se),
